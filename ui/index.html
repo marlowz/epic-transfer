@@ -1,0 +1,82 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>epic-transfer</title>
+<style>
+:root{--orange:#ff7a1a;--orange-2:#ffa35c;--muted:#8d9099}
+body{margin:0;background:radial-gradient(circle at 70% -10%,#2a1a12 0,#121316 45%,#0c0d10 100%);color:#f2f1ee;-webkit-user-select:none;user-select:none}
+.screen{max-width:1180px;margin:0 auto;padding:16px 8px 28px;font-family:Inter,ui-sans-serif,system-ui,sans-serif}
+.topbar{display:flex;align-items:center;justify-content:space-between;margin-bottom:26px}
+.brand{display:flex;align-items:center;gap:12px;font-weight:800;letter-spacing:-.04em;font-size:21px}
+.mark{width:30px;height:30px;border-radius:9px;background:var(--orange);color:#140e0a;display:grid;place-items:center;font-weight:900}
+.status{color:#aeb0b8;font-size:12px;display:flex;align-items:center;gap:8px}
+.dot{width:7px;height:7px;border-radius:50%;background:#5fd08a}
+.hero{display:flex;justify-content:space-between;align-items:end;margin-bottom:22px}
+.hero h2{font-size:32px;letter-spacing:-.06em;margin:0 0 7px}
+.hero p{margin:0;color:var(--muted);font-size:14px}
+.drive{border:1px solid #ffffff18;background:#ffffff08;border-radius:12px;padding:11px 15px;min-width:220px}
+.drive label{display:block;color:#8f929c;font-size:10px;text-transform:uppercase;letter-spacing:.1em;margin-bottom:6px}
+.drive strong{font-size:14px}
+.drive span{float:right;color:var(--orange-2);font-size:12px}
+
+.grid{display:grid;grid-template-columns:repeat(4,1fr);gap:22px 18px;perspective:900px}
+.cell{position:relative}
+.flash{position:absolute;inset:-34px;border-radius:50%;background:radial-gradient(closest-side,#ff7a1acc,#ff7a1a55 45%,transparent 72%);filter:blur(10px);opacity:0;transition:opacity .45s ease;pointer-events:none;z-index:0}
+.cell:hover .flash{opacity:.9}
+
+.game{position:relative;z-index:1;aspect-ratio:3/4;border-radius:14px;overflow:hidden;background:#15161a;cursor:pointer;
+  box-shadow:0 0 0 1px #ffffff14;
+  transition:transform .4s cubic-bezier(.2,.7,.2,1),box-shadow .4s ease}
+.game:hover{transform:rotateX(4deg) rotateY(-7deg) rotateZ(-1.2deg) translateY(-6px);
+  box-shadow:0 0 0 2px var(--orange),0 26px 50px #000a,0 0 40px #ff7a1a55}
+
+.art{position:absolute;inset:0;background-size:cover;background-position:center}
+.art:after{content:'';position:absolute;inset:0;background:linear-gradient(180deg,#0000 30%,#000c 78%,#000f 100%)}
+.a1{background:radial-gradient(ellipse at 30% 25%,#3c4a57 0,#1a2028 55%,#0d1014 100%)}
+.a2{background:radial-gradient(ellipse at 70% 30%,#4f5e4a 0,#252d24 55%,#0e120d 100%)}
+.a3{background:radial-gradient(ellipse at 50% 20%,#5a4a6a 0,#2a2433 55%,#100e14 100%)}
+.a4{background:radial-gradient(ellipse at 40% 30%,#6b5a3e 0,#332a1d 55%,#120f0a 100%)}
+.a5{background:radial-gradient(ellipse at 60% 25%,#2f4a52 0,#17262b 55%,#0a1013 100%)}
+.a6{background:radial-gradient(ellipse at 50% 30%,#3d5a60 0,#1c2d31 55%,#0a1112 100%)}
+.a7{background:radial-gradient(ellipse at 35% 25%,#4a4f6e 0,#222538 55%,#0d0e18 100%)}
+.a8{background:radial-gradient(ellipse at 65% 28%,#6a3a33 0,#2f1b18 55%,#120a09 100%)}
+
+.size{position:absolute;right:10px;top:10px;z-index:2;color:#fffb;background:#0009;padding:4px 7px;border-radius:6px;font-size:10px}
+.info{position:absolute;left:0;right:0;bottom:0;z-index:2;padding:16px 15px}
+.info strong{display:block;font-size:18px;letter-spacing:-.04em;line-height:1.05}
+.info span{display:block;margin-top:6px;color:#b5b8c0;font-size:11px}
+.arrow{position:absolute;right:14px;bottom:14px;z-index:2;color:var(--orange);font-size:18px;opacity:0;transition:.3s}
+.game:hover .arrow{opacity:1}
+
+.foot{display:flex;align-items:center;gap:14px;margin-top:26px;color:var(--orange);font-size:12px}
+.foot a{display:flex;align-items:center;gap:7px;color:var(--orange);text-decoration:none}
+.foot a:hover{color:var(--orange-2)}
+.foot svg{width:15px;height:15px;fill:currentColor}
+
+@media(max-width:900px){.grid{grid-template-columns:repeat(3,1fr)}}
+@media(max-width:680px){.hero{display:block}.drive{margin-top:15px}.grid{grid-template-columns:repeat(2,1fr)}}
+</style>
+</head>
+<body>
+<div class="screen">
+  <div class="topbar"><div class="brand"><div class="mark">E</div> epic-transfer</div><div class="status"><i class="dot"></i> Epic Games Launcher найден</div></div>
+  <div class="hero"><div><h2>Выберите игру</h2><p>Найдено 8 установленных игр</p></div><div class="drive"><label>Свободное место на D:</label><strong>412 GB свободно</strong><span>SSD</span></div></div>
+  <div class="grid">
+    <div class="cell"><div class="flash"></div><div class="game"><div class="art a1"></div><span class="size">86.4 GB</span><div class="info"><strong>Alan Wake 2</strong><span>C: / Games / Epic</span></div><b class="arrow">→</b></div></div>
+    <div class="cell"><div class="flash"></div><div class="game"><div class="art a2"></div><span class="size">58.1 GB</span><div class="info"><strong>Fortnite</strong><span>C: / Epic Games</span></div><b class="arrow">→</b></div></div>
+    <div class="cell"><div class="flash"></div><div class="game"><div class="art a3"></div><span class="size">42.7 GB</span><div class="info"><strong>Control</strong><span>E: / Games / Epic</span></div><b class="arrow">→</b></div></div>
+    <div class="cell"><div class="flash"></div><div class="game"><div class="art a4"></div><span class="size">19.3 GB</span><div class="info"><strong>Sifu</strong><span>C: / Games / Epic</span></div><b class="arrow">→</b></div></div>
+    <div class="cell"><div class="flash"></div><div class="game"><div class="art a5"></div><span class="size">71.8 GB</span><div class="info"><strong>Cyberpunk 2077</strong><span>C: / Games / Epic</span></div><b class="arrow">→</b></div></div>
+    <div class="cell"><div class="flash"></div><div class="game"><div class="art a6"></div><span class="size">14.2 GB</span><div class="info"><strong>Subnautica</strong><span>D: / Epic Library</span></div><b class="arrow">→</b></div></div>
+    <div class="cell"><div class="flash"></div><div class="game"><div class="art a7"></div><span class="size">92.6 GB</span><div class="info"><strong>Borderlands 3</strong><span>C: / Games / Epic</span></div><b class="arrow">→</b></div></div>
+    <div class="cell"><div class="flash"></div><div class="game"><div class="art a8"></div><span class="size">46.5 GB</span><div class="info"><strong>Dead Island 2</strong><span>E: / Epic Games</span></div><b class="arrow">→</b></div></div>
+  </div>
+  <div class="foot">
+    <a href="https://github.com/marlowz/epic-transfer" target="_blank" rel="noopener" title="GitHub"><svg viewBox="0 0 24 24"><path d="M12 .297c-6.63 0-12 5.373-12 12 0 5.303 3.438 9.8 8.205 11.385.6.113.82-.258.82-.577 0-.285-.01-1.04-.015-2.04-3.338.724-4.042-1.61-4.042-1.61C4.422 18.07 3.633 17.7 3.633 17.7c-1.087-.744.084-.729.084-.729 1.205.084 1.838 1.236 1.838 1.236 1.07 1.835 2.809 1.305 3.495.998.108-.776.417-1.305.76-1.605-2.665-.3-5.466-1.332-5.466-5.93 0-1.31.465-2.38 1.235-3.22-.135-.303-.54-1.523.105-3.176 0 0 1.005-.322 3.3 1.23.96-.267 1.98-.399 3-.405 1.02.006 2.04.138 3 .405 2.28-1.552 3.285-1.23 3.285-1.23.645 1.653.24 2.873.12 3.176.765.84 1.23 1.91 1.23 3.22 0 4.61-2.805 5.625-5.475 5.92.42.36.81 1.096.81 2.22 0 1.606-.015 2.896-.015 3.286 0 .315.21.69.825.57C20.565 22.092 24 17.592 24 12.297c0-6.627-5.373-12-12-12"/></svg></a>
+    <a href="https://github.com/marlowz/epic-transfer?tab=GPL-3.0-1-ov-file" target="_blank" rel="noopener">GPL-3.0 license</a>
+  </div>
+</div>
+</body>
+</html>
