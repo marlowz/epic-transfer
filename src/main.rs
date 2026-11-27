@@ -8,6 +8,8 @@ fn main() {
             commands::list_drives,
             commands::plan_move,
             commands::start_move,
+            commands::epic_running,
+            commands::close_epic,
         ])
         .run(tauri::generate_context!())
         .expect("error while running tauri application");

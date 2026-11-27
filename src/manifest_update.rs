@@ -94,6 +94,22 @@ fn write_json_atomic(path: &Path, v: &serde_json::Value) -> Result<(), ManifestE
     Ok(())
 }
 
+pub fn prune_backups(root: &Path, keep: usize) -> std::io::Result<()> {
+    let mut sets: Vec<(u64, PathBuf)> = fs::read_dir(root)?
+        .flatten()
+        .filter_map(|e| {
+            let stamp = e.file_name().to_str()?.parse::<u64>().ok()?;
+            Some((stamp, e.path()))
+        })
+        .collect();
+    sets.sort();
+    let excess = sets.len().saturating_sub(keep);
+    for (_, path) in sets.into_iter().take(excess) {
+        fs::remove_dir_all(path)?;
+    }
+    Ok(())
+}
+
 pub fn restore(backups: &[Backup]) -> Result<(), ManifestError> {
     for b in backups {
         let tmp = b.original.with_file_name(format!(
@@ -173,6 +189,21 @@ mod tests {
         assert_eq!(list[0]["InstallLocation"], r"E:\g\Game");
         assert_eq!(list[0]["AppName"], "Game");
         assert_eq!(list[1]["InstallLocation"], r"D:\epic games\Other");
+    }
+
+    #[test]
+    fn prune_keeps_newest_backup_sets() {
+        let root = tempfile::tempdir().unwrap();
+        for stamp in 1..=7 {
+            fs::create_dir_all(root.path().join(stamp.to_string())).unwrap();
+        }
+        prune_backups(root.path(), 5).unwrap();
+        let mut left: Vec<String> = fs::read_dir(root.path())
+            .unwrap()
+            .map(|e| e.unwrap().file_name().into_string().unwrap())
+            .collect();
+        left.sort();
+        assert_eq!(left, ["3", "4", "5", "6", "7"]);
     }
 
     #[test]

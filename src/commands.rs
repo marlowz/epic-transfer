@@ -4,14 +4,18 @@ use crate::manifest_update;
 use crate::mover::{self, MoveError, MovePlan};
 use crate::scan::{self, Game, GameStatus};
 use serde::Serialize;
+use std::os::windows::process::CommandExt;
 use std::path::{Path, PathBuf};
-use std::time::{SystemTime, UNIX_EPOCH};
+use std::process::Command;
+use std::time::{Duration, SystemTime, UNIX_EPOCH};
 use tauri::{AppHandle, Emitter};
 
 const MANIFESTS_DIR: &str = r"C:\ProgramData\Epic\EpicGamesLauncher\Data\Manifests";
 const LAUNCHER_PROCESSES: [&str; 2] = ["EpicGamesLauncher.exe", "EpicWebHelper.exe"];
 const CATCACHE_PATH: &str = r"C:\ProgramData\Epic\EpicGamesLauncher\Data\Catalog\catcache.bin";
 const INSTALLED_LIST_PATH: &str = r"C:\ProgramData\Epic\UnrealEngineLauncher\LauncherInstalled.dat";
+const KEEP_BACKUPS: usize = 5;
+const CREATE_NO_WINDOW: u32 = 0x0800_0000;
 
 #[derive(Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -120,6 +124,46 @@ fn check_not_running_now(game: &Game) -> Result<(), String> {
         .map_err(|e| e.to_string())
 }
 
+fn running_launcher() -> Vec<String> {
+    let mut names: Vec<String> = checks::running_processes()
+        .into_iter()
+        .map(|p| p.name)
+        .filter(|n| LAUNCHER_PROCESSES.iter().any(|l| l.eq_ignore_ascii_case(n)))
+        .collect();
+    names.sort();
+    names.dedup();
+    names
+}
+
+#[tauri::command]
+pub async fn epic_running() -> Result<Vec<String>, String> {
+    tauri::async_runtime::spawn_blocking(running_launcher)
+        .await
+        .map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+pub async fn close_epic() -> Result<(), String> {
+    tauri::async_runtime::spawn_blocking(|| {
+        for name in LAUNCHER_PROCESSES {
+            Command::new("taskkill")
+                .args(["/IM", name])
+                .creation_flags(CREATE_NO_WINDOW)
+                .output()
+                .map_err(|e| e.to_string())?;
+        }
+        for _ in 0..50 {
+            if running_launcher().is_empty() {
+                return Ok(());
+            }
+            std::thread::sleep(Duration::from_millis(200));
+        }
+        Err("Epic Games не закрылся. Закройте его вручную и повторите.".to_string())
+    })
+    .await
+    .map_err(|e| e.to_string())?
+}
+
 #[tauri::command]
 pub async fn list_games() -> Result<Vec<GameView>, String> {
     tauri::async_runtime::spawn_blocking(|| {
@@ -196,6 +240,7 @@ pub async fn start_move(
             let _ = app.emit("move-progress", copied);
         })
         .map_err(|e| e.to_string())?;
+        let _ = manifest_update::prune_backups(&manifest_update::backup_root(), KEEP_BACKUPS);
         Ok(ResultView {
             leftover_source: outcome.leftover_source.map(|p| p.to_string_lossy().into_owned()),
             backup_dir: backup_dir.to_string_lossy().into_owned(),
