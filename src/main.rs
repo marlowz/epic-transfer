@@ -1,5 +1,13 @@
+use epic_transfer::commands;
+
 fn main() {
     tauri::Builder::default()
+        .invoke_handler(tauri::generate_handler![
+            commands::list_games,
+            commands::list_drives,
+            commands::plan_move,
+            commands::start_move,
+        ])
         .run(tauri::generate_context!())
         .expect("error while running tauri application");
 }
