@@ -20,9 +20,12 @@ function renderGames(games) {
   $('grid').innerHTML = games.map((g, i) => {
     const ok = g.status === 'ok';
     const sub = ok ? g.installDir : STATUS_TEXT[g.status];
+    const cover = g.coverUrl
+      ? `<img src="${esc(g.coverUrl)}" alt="" loading="lazy" referrerpolicy="no-referrer" onerror="this.remove()">`
+      : '';
     return `<div class="cell"><div class="flash"></div>
       <div class="game${ok ? '' : ' disabled'}" data-guid="${esc(g.guid)}">
-        <div class="art ${gradientFor(i)}"></div>
+        <div class="art ${gradientFor(i)}">${cover}</div>
         <span class="size">${fmtGB(g.sizeBytes)}</span>
         <div class="info"><strong>${esc(g.name)}</strong><span>${esc(sub)}</span></div>
         <b class="arrow">→</b>

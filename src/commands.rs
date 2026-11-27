@@ -1,3 +1,4 @@
+use crate::catalog;
 use crate::checks::{self, ProcInfo};
 use crate::manifest_update;
 use crate::mover::{self, MoveError, MovePlan};
@@ -9,6 +10,7 @@ use tauri::{AppHandle, Emitter};
 
 const MANIFESTS_DIR: &str = r"C:\ProgramData\Epic\EpicGamesLauncher\Data\Manifests";
 const LAUNCHER_PROCESSES: [&str; 2] = ["EpicGamesLauncher.exe", "EpicWebHelper.exe"];
+const CATCACHE_PATH: &str = r"C:\ProgramData\Epic\EpicGamesLauncher\Data\Catalog\catcache.bin";
 
 #[derive(Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -19,6 +21,7 @@ pub struct GameView {
     status: &'static str,
     install_dir: String,
     folder_name: String,
+    cover_url: Option<String>,
 }
 
 #[derive(Serialize)]
@@ -118,10 +121,12 @@ fn check_not_running_now(game: &Game) -> Result<(), String> {
 #[tauri::command]
 pub async fn list_games() -> Result<Vec<GameView>, String> {
     tauri::async_runtime::spawn_blocking(|| {
+        let covers = catalog::tall_covers(Path::new(CATCACHE_PATH));
         Ok(scan::scan_games(&manifests_dir())
             .into_iter()
             .map(|g| GameView {
                 status: status_str(&g.status),
+                cover_url: covers.get(&g.catalog_item_id).cloned(),
                 guid: g.guid,
                 name: g.name,
                 size_bytes: g.size_bytes,

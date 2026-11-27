@@ -13,6 +13,7 @@ pub enum GameStatus {
 #[derive(Debug, Clone)]
 pub struct Game {
     pub guid: String,
+    pub catalog_item_id: String,
     pub name: String,
     pub install_dir: PathBuf,
     pub folder_name: String,
@@ -54,6 +55,7 @@ fn to_game(m: Manifest) -> Game {
     let size_bytes = if status == GameStatus::Ok { dir_size(&install_dir) } else { 0 };
     Game {
         guid: m.installation_guid,
+        catalog_item_id: m.catalog_item_id,
         name: m.display_name,
         folder_name: m.mandatory_app_folder_name,
         exe: m.launch_executable,
