@@ -113,9 +113,12 @@ listen('move-progress', (evt) => {
   $('progress-text').textContent = `${fmtGB(evt.payload)} из ${fmtGB(total)}`;
 });
 
-invoke('list_games').then(renderGames).catch((e) => {
-  $('grid').innerHTML = `<div class="err">${esc(String(e))}</div>`;
-});
+invoke('list_games')
+  .then(renderGames)
+  .catch((e) => {
+    $('grid').innerHTML = `<div class="err">${esc(String(e))}</div>`;
+  })
+  .finally(() => { $('loader').hidden = true; });
 
 document.querySelectorAll('a[data-external]').forEach((a) => {
   a.addEventListener('click', (e) => {

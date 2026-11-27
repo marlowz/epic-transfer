@@ -79,6 +79,10 @@ body{background:#0c0d10 radial-gradient(circle at 70% -10%,#2a1a12 0,#121316 45%
 .game.disabled:hover{transform:none}
 .cell:has(.game.disabled):hover .flash{opacity:0}
 .result .err{color:#ff6b6b}
+.loader{position:fixed;inset:0;display:grid;place-items:center;background:#0c0d10;z-index:20;transition:opacity .3s ease}
+.loader[hidden]{display:none}
+.spinner{width:44px;height:44px;border-radius:50%;border:3px solid #ffffff1a;border-top-color:var(--orange);animation:spin .8s linear infinite}
+@keyframes spin{to{transform:rotate(360deg)}}
 </style>
 </head>
 <body>
@@ -107,6 +111,7 @@ body{background:#0c0d10 radial-gradient(circle at 70% -10%,#2a1a12 0,#121316 45%
     <a href="https://github.com/marlowz/epic-transfer?tab=GPL-3.0-1-ov-file" data-external>GPL-3.0 license</a>
   </div>
 </div>
+<div class="loader" id="loader"><i class="spinner"></i></div>
 <script src="app.js"></script>
 </body>
 </html>
