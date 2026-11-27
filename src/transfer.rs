@@ -77,7 +77,12 @@ fn copy_dir(
             let from = io_path(&src.join(&child_rel));
             let to = io_path(&dst.join(&child_rel));
             let (size, sha256) = source_hash(&from, cancelled)?;
-            if let Ok((existing_size, existing_sha)) = hash_file(&to, cancelled, &mut |_| {}) {
+            let mut in_file = 0u64;
+            let existing = hash_file(&to, cancelled, &mut |n| {
+                in_file += n;
+                progress(*copied + in_file);
+            });
+            if let Ok((existing_size, existing_sha)) = existing {
                 if existing_size == size && existing_sha == sha256 {
                     *copied += size;
                     progress(*copied);
@@ -223,6 +228,18 @@ mod tests {
         let records = copy_tree(&src, &dst, &mut |n| last = n, &|| false).unwrap();
         assert_eq!(records.len(), 3);
         assert_eq!(last, 3 * 1024 * 1024 + 11 + 5);
+    }
+
+    #[test]
+    fn resumed_file_reports_progress_while_hashing() {
+        let root = tempfile::tempdir().unwrap();
+        let src = make_source(root.path());
+        let dst = root.path().join("staged");
+        copy_tree(&src, &dst, &mut |_| {}, &|| false).unwrap();
+        let mut seen = Vec::new();
+        copy_tree(&src, &dst, &mut |n| seen.push(n), &|| false).unwrap();
+        assert!(seen.contains(&(1u64 << 20)), "no mid-file progress: {seen:?}");
+        assert!(seen.windows(2).all(|w| w[0] <= w[1]));
     }
 
     #[test]
