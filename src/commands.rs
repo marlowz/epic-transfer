@@ -10,7 +10,7 @@ use std::path::{Path, PathBuf};
 use std::process::Command;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
-use tauri::{AppHandle, Emitter, Manager, WebviewUrl, WebviewWindowBuilder};
+use tauri::{AppHandle, Emitter};
 
 static MOVE_CANCELLED: AtomicBool = AtomicBool::new(false);
 
@@ -86,13 +86,6 @@ pub fn validate_folder_name(name: &str) -> Result<(), String> {
 
 fn manifests_dir() -> PathBuf {
     PathBuf::from(MANIFESTS_DIR)
-}
-
-fn encode_query(value: &str) -> String {
-    value.bytes().map(|b| match b {
-        b'A'..=b'Z' | b'a'..=b'z' | b'0'..=b'9' | b'-' | b'_' | b'.' | b'~' => (b as char).to_string(),
-        _ => format!("%{b:02X}"),
-    }).collect()
 }
 
 fn find_game(guid: &str) -> Result<Game, String> {
@@ -253,33 +246,6 @@ pub async fn plan_move(guid: String, letter: String, folder_name: String) -> Res
 pub async fn cancel_move() -> Result<(), String> {
     MOVE_CANCELLED.store(true, Ordering::SeqCst);
     Ok(())
-}
-
-#[tauri::command]
-pub async fn open_progress(
-    app: AppHandle,
-    guid: String,
-    letter: String,
-    folder_name: String,
-) -> Result<(), String> {
-    let url = format!(
-        "progress.html?guid={}&letter={}&folder={}",
-        encode_query(&guid),
-        encode_query(&letter),
-        encode_query(&folder_name)
-    );
-    if let Some(window) = app.get_webview_window("progress") {
-        window.show().map_err(|e| e.to_string())?;
-        window.set_focus().map_err(|e| e.to_string())?;
-        return Ok(());
-    }
-    WebviewWindowBuilder::new(&app, "progress", WebviewUrl::App(url.into()))
-        .title("epic-transfer")
-        .inner_size(700.0, 420.0)
-        .resizable(false)
-        .build()
-        .map(|_| ())
-        .map_err(|e| e.to_string())
 }
 
 #[tauri::command]

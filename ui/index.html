@@ -74,11 +74,20 @@ button,input{font:inherit;color:inherit}
 .actions button{padding:9px 16px;border-radius:9px;border:1px solid #ffffff18;background:#ffffff0a;color:inherit;cursor:pointer}
 .actions button.primary{background:var(--orange);border-color:var(--orange);color:#140e0a;font-weight:700}
 .actions button:disabled{opacity:.4;cursor:default}
-.progress{margin-top:16px}
-.bar{height:8px;border-radius:4px;background:#ffffff14;overflow:hidden}
+.bar{height:8px;border-radius:4px;background:#ffffff14;overflow:hidden;margin-top:18px}
 .bar i{display:block;height:100%;width:0;background:var(--orange);transition:width .2s}
-.progress span{display:block;margin-top:6px;font-size:12px;color:var(--muted)}
 .result{margin-top:14px;font-size:13px;line-height:1.5}
+.move-wrap{position:fixed;inset:0;background:#0009;backdrop-filter:blur(6px);display:grid;place-items:center;z-index:15}
+.move-wrap[hidden]{display:none}
+.move-card{width:min(520px,92vw);background:#15161a;border:1px solid #ffffff18;border-radius:14px;padding:24px;box-shadow:0 24px 60px #000c}
+.move-head{display:flex;align-items:center;gap:12px;font-size:17px;font-weight:700;letter-spacing:-.02em}
+.move-head .spinner{width:22px;height:22px;border-width:2px;flex:none}
+.move-head .spinner.idle{animation:none;border-color:var(--orange)}
+.move-game{margin-top:8px;color:var(--muted);font-size:13px}
+.move-details{display:flex;justify-content:space-between;gap:18px;margin-top:10px;color:var(--muted);font-size:12px}
+.move-card .actions{margin-top:20px}
+.move-card .result .err{color:#ff6b6b}
+.move-card .result .done{color:#8de0a9}
 .game.disabled{opacity:.45;cursor:default}
 .game.disabled:hover{transform:none}
 .cell:has(.game.disabled):hover .flash{opacity:0}
@@ -144,8 +153,18 @@ button,input{font:inherit;color:inherit}
         <button id="cancel" data-i18n="cancel"></button>
         <button id="go" class="primary" disabled data-i18n="move"></button>
       </div>
-      <div class="progress" id="progress" hidden><div class="bar"><i id="bar"></i></div><span id="progress-text"></span></div>
+    </div>
+  </div>
+  <div class="move-wrap" id="move" hidden>
+    <div class="move-card" role="dialog" aria-modal="true">
+      <div class="move-head"><i class="spinner" id="move-spin"></i><span id="move-title"></span></div>
+      <div class="move-game" id="move-game"></div>
+      <div class="bar"><i id="bar"></i></div>
+      <div class="move-details"><span id="progress-text"></span><span id="percent"></span></div>
       <div class="result" id="result" hidden></div>
+      <div class="actions">
+        <button id="move-cancel" data-i18n="cancel"></button>
+      </div>
     </div>
   </div>
   <div class="foot">

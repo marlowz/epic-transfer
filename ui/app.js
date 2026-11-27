@@ -1,8 +1,9 @@
 const { invoke } = window.__TAURI__.core;
 const { listen } = window.__TAURI__.event;
 
-const state = { games: [], game: null, letter: null, drives: [], result: null, moving: false };
+const state = { games: [], game: null, letter: null, drives: [], move: null };
 const $ = (id) => document.getElementById(id);
+const pad2 = (n) => String(n).padStart(2, '0');
 
 const fmtBytes = (bytes) => {
   const units = ['B', 'KB', 'MB', 'GB', 'TB', 'PB'];
@@ -41,14 +42,11 @@ function renderGames() {
 async function openPanel(game) {
   state.game = game;
   state.letter = null;
-  state.result = null;
   $('panel-title').textContent = game.name;
   $('folder').value = game.folderName;
   $('plan').textContent = t('chooseDrive');
   $('cancel').textContent = t('cancel');
   $('go').disabled = true;
-  $('progress').hidden = true;
-  $('result').hidden = true;
   $('panel').hidden = false;
   state.drives = await invoke('list_drives');
   renderDrives();
@@ -90,30 +88,114 @@ async function refreshPlan() {
       + `${t('needed')} ${fmtBytes(p.requiredBytes)}, ${t('freeShort')} ${fmtBytes(p.freeBytes)}${err}`;
     $('go').disabled = !!p.error;
   } catch (e) {
-    $('plan').innerHTML = `<div class="err">${esc(String(e))}</div>`;
-    $('go').disabled = true;
+    showPlanError(e);
   }
+}
+
+function showPlanError(e) {
+  $('plan').innerHTML = `<div class="err">${esc(String(e))}</div>`;
+  $('go').disabled = true;
 }
 
 $('folder').addEventListener('change', refreshPlan);
 $('cancel').addEventListener('click', () => { $('panel').hidden = true; });
 
+const isFinished = (m) => m.phase === 'done' || m.phase === 'error' || m.phase === 'cancelled';
+const movePct = (m) => (m.total ? Math.min(100, (m.copied / m.total) * 100) : 0);
+const withoutEndPunct = (s) => s.replace(/[.!?！？。]+$/, '');
+
+function moveEta(m) {
+  if (!m.copied || !m.total || m.phase !== 'copy') return '--:--';
+  const seconds = Math.max(0, Math.round(((performance.now() - m.started) / 1000) * (m.total - m.copied) / m.copied));
+  return `${pad2(Math.floor(seconds / 60))}:${pad2(seconds % 60)}`;
+}
+
+function moveTitle(m) {
+  if (m.phase === 'done') return t('phraseDone');
+  if (m.phase === 'error') return t('moveFailed');
+  if (m.phase === 'cancelled') return t('cancelled');
+  if (m.cancelling) return t('cancelling');
+  const alt = Math.floor((performance.now() - m.started) / 15000) % 2 === 1;
+  const pct = `${movePct(m).toFixed(1)}%`;
+  if (m.phase === 'verify') return `${withoutEndPunct(t(alt ? 'phraseVerifyAlt' : 'phraseVerify'))} · ${pct}`;
+  return `${withoutEndPunct(t(alt ? 'phraseCopyAlt' : 'phraseCopy'))}. ${t('etaLabel', moveEta(m))} · ${pct}`;
+}
+
+function renderMoveResult() {
+  const m = state.move;
+  const box = $('result');
+  if (m.phase === 'done') {
+    const { leftoverSource, backupDir } = m.result;
+    const leftover = leftoverSource ? `<div class="warn-text">${t('moveLeftover', esc(leftoverSource))}</div>` : '';
+    box.innerHTML = `${leftover}<div class="done">${t('moveDone')}</div>`
+      + `<button class="backup-link" id="backup-link" type="button">${t('backupDir')}</button>`;
+    $('backup-link').addEventListener('click', () => {
+      invoke('plugin:opener|reveal_item_in_dir', { paths: [backupDir] });
+    });
+  } else if (m.phase === 'error') {
+    box.innerHTML = `<div class="err">${esc(m.error)}</div>`;
+  } else {
+    box.innerHTML = '';
+  }
+  box.hidden = box.innerHTML === '';
+}
+
+function renderMove() {
+  const m = state.move;
+  const finished = isFinished(m);
+  $('move-game').textContent = m.game.name;
+  $('move-spin').classList.toggle('idle', finished);
+  $('move-cancel').disabled = !finished && m.cancelling;
+  $('move-cancel').textContent = finished ? t('close') : t('cancel');
+  $('move-title').textContent = moveTitle(m);
+  $('bar').style.width = `${movePct(m).toFixed(1)}%`;
+  $('progress-text').textContent = t('progressOf', fmtBytes(m.copied), fmtBytes(m.total));
+  $('percent').textContent = `${movePct(m).toFixed(1)}%`;
+  renderMoveResult();
+}
 
 async function runMove() {
-  $('go').disabled = true;
+  const game = state.game;
+  const move = {
+    game,
+    total: game.sizeBytes,
+    copied: 0,
+    started: performance.now(),
+    phase: 'copy',
+    cancelling: false,
+    result: null,
+    error: null,
+  };
+  state.move = move;
+  $('panel').hidden = true;
+  $('move').hidden = false;
+  renderMove();
   try {
-    await invoke('open_progress', {
-      guid: state.game.guid,
+    move.result = await invoke('start_move', {
+      guid: game.guid,
       letter: state.letter,
       folderName: $('folder').value.trim(),
     });
-    $('panel').hidden = true;
+    move.copied = move.total;
+    move.phase = 'done';
   } catch (e) {
-    state.result = { ok: false, error: String(e) };
-    renderResult();
-    $('go').disabled = false;
+    const text = String(e);
+    move.phase = text.includes('отмен') ? 'cancelled' : 'error';
+    move.error = text;
   }
+  renderMove();
 }
+
+$('move-cancel').addEventListener('click', async () => {
+  const m = state.move;
+  if (isFinished(m)) {
+    $('move').hidden = true;
+    return;
+  }
+  m.cancelling = true;
+  renderMove();
+  await invoke('cancel_move');
+});
 
 $('go').addEventListener('click', async () => {
   $('go').disabled = true;
@@ -121,9 +203,7 @@ $('go').addEventListener('click', async () => {
   try {
     running = await invoke('epic_running');
   } catch (e) {
-    state.result = { ok: false, error: String(e) };
-    renderResult();
-    $('go').disabled = false;
+    showPlanError(e);
     return;
   }
   if (running.length) {
@@ -144,40 +224,23 @@ $('epic-yes').addEventListener('click', async () => {
   try {
     await invoke('close_epic');
   } catch (e) {
-    state.result = { ok: false, error: String(e) };
-    renderResult();
-    $('go').disabled = false;
+    showPlanError(e);
     return;
   }
   await runMove();
 });
 
-function renderResult() {
-  if (!state.result) return;
-  if (!state.result.ok) {
-    $('result').innerHTML = `<div class="err">${t('moveFailed')} ${esc(state.result.error)}</div>`;
-  } else {
-    const { r } = state.result;
-    const leftover = r.leftoverSource
-      ? `<div class="warn-text">${t('moveLeftover', esc(r.leftoverSource))}</div>`
-      : '';
-    $('result').innerHTML = `<div class="done-wrap">${leftover}`
-      + `<button class="done-btn" type="button" tabindex="-1">${t('moveDone')}</button>`
-      + `<button class="backup-link" id="backup-link" type="button">${t('backupDir')}</button></div>`;
-    $('backup-link').addEventListener('click', () => {
-      invoke('plugin:opener|reveal_item_in_dir', { paths: [r.backupDir] });
-    });
-  }
-  $('result').hidden = false;
-}
-
 listen('move-progress', (evt) => {
-  const total = state.game ? state.game.sizeBytes : 0;
-  const pct = total ? Math.min(100, (evt.payload / total) * 100) : 0;
-  $('bar').style.width = pct.toFixed(1) + '%';
-  $('progress-text').textContent = t('progressOf', fmtBytes(evt.payload), fmtBytes(total));
-  if (total && evt.payload >= total) $('progress-text').textContent += ` · 100.0%`;
+  const m = state.move;
+  if (!m || m.phase !== 'copy') return;
+  m.copied = evt.payload;
+  if (m.total && m.copied >= m.total) m.phase = 'verify';
+  renderMove();
 });
+
+setInterval(() => {
+  if (state.move && !isFinished(state.move)) renderMove();
+}, 1000);
 
 function renderLanguageMenu() {
   const current = getLanguage();
@@ -205,11 +268,12 @@ window.addEventListener('languagechange', () => {
   updateLanguageButton();
   renderLanguageMenu();
   renderGames();
-  $('cancel').textContent = state.result ? t('close') : t('cancel');
+  $('cancel').textContent = t('cancel');
+  if (state.move) renderMove();
   if (!state.game) return;
   renderDrives();
-  renderResult();
-  if (!state.letter) $('plan').textContent = t('chooseDrive');
+  if (state.letter) refreshPlan();
+  else $('plan').textContent = t('chooseDrive');
 });
 
 function updateLanguageButton() {
