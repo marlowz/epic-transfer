@@ -113,3 +113,10 @@ listen('move-progress', (evt) => {
 invoke('list_games').then(renderGames).catch((e) => {
   $('grid').innerHTML = `<div class="err">${esc(String(e))}</div>`;
 });
+
+document.querySelectorAll('a[data-external]').forEach((a) => {
+  a.addEventListener('click', (e) => {
+    e.preventDefault();
+    invoke('plugin:opener|open_url', { url: a.href });
+  });
+});
