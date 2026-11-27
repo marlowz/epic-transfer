@@ -78,9 +78,48 @@ pub fn dir_size(path: &Path) -> u64 {
         .sum()
 }
 
+#[derive(Debug, Clone)]
+pub struct Drive {
+    pub letter: char,
+    pub total_bytes: u64,
+    pub free_bytes: u64,
+}
+
+pub fn list_fixed_drives() -> Vec<Drive> {
+    use windows_sys::Win32::Storage::FileSystem::{GetDiskFreeSpaceExW, GetDriveTypeW, GetLogicalDrives};
+    const DRIVE_FIXED: u32 = 3;
+    let mut out = Vec::new();
+    let mask = unsafe { GetLogicalDrives() };
+    for i in 0..26u32 {
+        if mask & (1 << i) == 0 {
+            continue;
+        }
+        let letter = (b'A' + i as u8) as char;
+        let root: Vec<u16> = format!("{letter}:\\").encode_utf16().chain(Some(0)).collect();
+        if unsafe { GetDriveTypeW(root.as_ptr()) } != DRIVE_FIXED {
+            continue;
+        }
+        let (mut free_caller, mut total, mut free) = (0u64, 0u64, 0u64);
+        let ok = unsafe {
+            GetDiskFreeSpaceExW(root.as_ptr(), &mut free_caller, &mut total, &mut free)
+        } != 0;
+        if ok {
+            out.push(Drive { letter, total_bytes: total, free_bytes: free_caller });
+        }
+    }
+    out
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn fixed_drives_have_consistent_sizes() {
+        for d in list_fixed_drives() {
+            assert!(d.free_bytes <= d.total_bytes);
+        }
+    }
 
     fn item(app: &str, main: &str, guid: &str, loc: &str, incomplete: bool) -> String {
         format!(
