@@ -1,6 +1,6 @@
 use crate::checks::{self, CheckError};
 use crate::manifest_update::{self, ManifestError};
-use crate::transfer::{self, TransferError};
+use crate::transfer::{self, TransferError, VerifyOutcome};
 use std::fs;
 use std::path::{Path, PathBuf};
 use thiserror::Error;
@@ -34,6 +34,13 @@ pub struct MovePlan {
 #[derive(Debug)]
 pub struct MoveOutcome {
     pub leftover_source: Option<PathBuf>,
+    pub verify_skipped: bool,
+}
+
+#[derive(Debug, Clone, Copy)]
+pub enum Progress {
+    Copy(u64),
+    Verify(u64),
 }
 
 pub fn make_plan(
@@ -66,10 +73,11 @@ pub fn preflight(plan: &MovePlan, free_bytes: u64) -> Result<(), MoveError> {
 
 pub fn execute(
     plan: &MovePlan,
-    progress: &mut dyn FnMut(u64),
+    progress: &mut dyn FnMut(Progress),
     cancelled: &dyn Fn() -> bool,
+    skip_verify: &dyn Fn() -> bool,
 ) -> Result<MoveOutcome, MoveError> {
-    let records = match transfer::copy_tree(&plan.source, &plan.staging, progress, cancelled) {
+    let records = match transfer::copy_tree(&plan.source, &plan.staging, &mut |n| progress(Progress::Copy(n)), cancelled) {
         Ok(r) => r,
         Err(TransferError::Cancelled) => return Err(TransferError::Cancelled.into()),
         Err(e) => {
@@ -80,10 +88,20 @@ pub fn execute(
     if cancelled() {
         return Err(TransferError::Cancelled.into());
     }
-    if let Err(e) = transfer::verify_tree(&plan.staging, &records) {
-        remove_staging(plan);
-        return Err(e.into());
-    }
+    let verify = match transfer::verify_tree(
+        &plan.staging,
+        &records,
+        &mut |n| progress(Progress::Verify(n)),
+        cancelled,
+        skip_verify,
+    ) {
+        Ok(v) => v,
+        Err(TransferError::Cancelled) => return Err(TransferError::Cancelled.into()),
+        Err(e) => {
+            remove_staging(plan);
+            return Err(e.into());
+        }
+    };
     if let Err(e) = fs::rename(&plan.staging, &plan.target) {
         remove_staging(plan);
         return Err(e.into());
@@ -92,8 +110,13 @@ pub fn execute(
         let _ = fs::remove_dir_all(&plan.target);
         return Err(e);
     }
-    let leftover_source = fs::remove_dir_all(&plan.source).err().map(|_| plan.source.clone());
-    Ok(MoveOutcome { leftover_source })
+    let verify_skipped = verify == VerifyOutcome::Skipped;
+    let leftover_source = if verify_skipped {
+        Some(plan.source.clone())
+    } else {
+        fs::remove_dir_all(&plan.source).err().map(|_| plan.source.clone())
+    };
+    Ok(MoveOutcome { leftover_source, verify_skipped })
 }
 
 fn switch_manifests(plan: &MovePlan) -> Result<(), MoveError> {
@@ -187,7 +210,7 @@ mod tests {
     fn full_move_copies_updates_manifest_and_removes_source() {
         let f = Fixture::new();
         let plan = f.plan();
-        let outcome = execute(&plan, &mut |_| {}, &|| false).unwrap();
+        let outcome = execute(&plan, &mut |_| {}, &|| false, &|| false).unwrap();
 
         assert!(outcome.leftover_source.is_none());
         assert!(!plan.source.exists());
@@ -220,7 +243,7 @@ mod tests {
         let original_1 = fs::read_to_string(m.join("1.item")).unwrap();
         fs::create_dir_all(f.root.path().join("LauncherInstalled.dat.tmp")).unwrap();
 
-        let err = execute(&plan, &mut |_| {}, &|| false).unwrap_err();
+        let err = execute(&plan, &mut |_| {}, &|| false, &|| false).unwrap_err();
         assert!(matches!(err, MoveError::Manifest(_)));
         assert_eq!(fs::read_to_string(m.join("1.item")).unwrap(), original_1);
         assert!(plan.source.join("game.exe").exists());
@@ -239,7 +262,7 @@ mod tests {
         .unwrap();
         fs::create_dir_all(m.join("2.item.tmp")).unwrap();
 
-        let err = execute(&plan, &mut |_| {}, &|| false).unwrap_err();
+        let err = execute(&plan, &mut |_| {}, &|| false, &|| false).unwrap_err();
         assert!(matches!(err, MoveError::Manifest(_)));
         assert_eq!(fs::read_to_string(m.join("1.item")).unwrap(), original_1);
         assert!(plan.source.join("game.exe").exists());

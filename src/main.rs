@@ -9,6 +9,7 @@ fn main() {
             commands::plan_move,
             commands::start_move,
             commands::cancel_move,
+            commands::skip_verify,
             commands::epic_running,
             commands::close_epic,
         ])

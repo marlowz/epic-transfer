@@ -76,8 +76,8 @@ fn copy_dir(
         } else if ty.is_file() {
             let from = io_path(&src.join(&child_rel));
             let to = io_path(&dst.join(&child_rel));
-            let (size, sha256) = source_hash(&from)?;
-            if let Ok((existing_size, existing_sha)) = hash_file(&to) {
+            let (size, sha256) = source_hash(&from, cancelled)?;
+            if let Ok((existing_size, existing_sha)) = hash_file(&to, cancelled, &mut |_| {}) {
                 if existing_size == size && existing_sha == sha256 {
                     *copied += size;
                     progress(*copied);
@@ -118,36 +118,70 @@ fn copy_file(
     Ok(())
 }
 
-pub fn verify_tree(dst: &Path, records: &[FileRecord]) -> Result<(), TransferError> {
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum VerifyOutcome {
+    Verified,
+    Skipped,
+}
+
+pub fn verify_tree(
+    dst: &Path,
+    records: &[FileRecord],
+    progress: &mut dyn FnMut(u64),
+    cancelled: &dyn Fn() -> bool,
+    skip: &dyn Fn() -> bool,
+) -> Result<VerifyOutcome, TransferError> {
+    let stop = || cancelled() || skip();
+    let mut verified = 0u64;
     for rec in records {
+        if !cancelled() && skip() {
+            return Ok(VerifyOutcome::Skipped);
+        }
         let path = io_path(&dst.join(&rec.rel));
-        let (size, sha) = hash_file(&path)?;
+        let mut in_file = 0u64;
+        let hashed = hash_file(&path, &stop, &mut |n| {
+            in_file += n;
+            progress(verified + in_file);
+        });
+        let (size, sha) = match hashed {
+            Err(TransferError::Cancelled) if skip() && !cancelled() => return Ok(VerifyOutcome::Skipped),
+            other => other?,
+        };
         if size != rec.size {
             return Err(TransferError::SizeMismatch(rec.rel.clone()));
         }
         if sha != rec.sha256 {
             return Err(TransferError::HashMismatch(rec.rel.clone()));
         }
+        verified += size;
     }
-    Ok(())
+    Ok(VerifyOutcome::Verified)
 }
 
-fn source_hash(path: &Path) -> Result<(u64, [u8; 32]), TransferError> {
-    hash_file(path)
+fn source_hash(path: &Path, cancelled: &dyn Fn() -> bool) -> Result<(u64, [u8; 32]), TransferError> {
+    hash_file(path, cancelled, &mut |_| {})
 }
 
-fn hash_file(path: &Path) -> Result<(u64, [u8; 32]), TransferError> {
+fn hash_file(
+    path: &Path,
+    stop: &dyn Fn() -> bool,
+    on_chunk: &mut dyn FnMut(u64),
+) -> Result<(u64, [u8; 32]), TransferError> {
     let mut f = File::open(path)?;
     let mut hasher = Sha256::new();
     let mut buf = vec![0u8; BUF];
     let mut size = 0u64;
     loop {
+        if stop() {
+            return Err(TransferError::Cancelled);
+        }
         let n = f.read(&mut buf)?;
         if n == 0 {
             break;
         }
         hasher.update(&buf[..n]);
         size += n as u64;
+        on_chunk(n as u64);
     }
     Ok((size, hasher.finalize().into()))
 }
@@ -174,7 +208,7 @@ mod tests {
         let records = copy_tree(&src, &dst, &mut |n| last = n, &|| false).unwrap();
         assert_eq!(records.len(), 3);
         assert_eq!(last, 3 * 1024 * 1024 + 11 + 5);
-        verify_tree(&dst, &records).unwrap();
+        verify_tree(&dst, &records, &mut |_| {}, &|| false, &|| false).unwrap();
         assert_eq!(fs::read(dst.join("sub/b.txt")).unwrap(), b"hello");
     }
 
@@ -202,13 +236,36 @@ mod tests {
     }
 
     #[test]
+    fn skipping_verification_returns_skipped_without_hashing() {
+        let root = tempfile::tempdir().unwrap();
+        let src = make_source(root.path());
+        let dst = root.path().join("staged");
+        let records = copy_tree(&src, &dst, &mut |_| {}, &|| false).unwrap();
+        fs::write(dst.join("sub/b.txt"), b"HELLO").unwrap();
+        let outcome = verify_tree(&dst, &records, &mut |_| {}, &|| false, &|| true).unwrap();
+        assert_eq!(outcome, VerifyOutcome::Skipped);
+    }
+
+    #[test]
+    fn verify_reports_progress_for_every_byte() {
+        let root = tempfile::tempdir().unwrap();
+        let src = make_source(root.path());
+        let dst = root.path().join("staged");
+        let records = copy_tree(&src, &dst, &mut |_| {}, &|| false).unwrap();
+        let mut last = 0u64;
+        let outcome = verify_tree(&dst, &records, &mut |n| last = n, &|| false, &|| false).unwrap();
+        assert_eq!(outcome, VerifyOutcome::Verified);
+        assert_eq!(last, 3 * 1024 * 1024 + 11 + 5);
+    }
+
+    #[test]
     fn verify_detects_corrupted_copy() {
         let root = tempfile::tempdir().unwrap();
         let src = make_source(root.path());
         let dst = root.path().join("staged");
         let records = copy_tree(&src, &dst, &mut |_| {}, &|| false).unwrap();
         fs::write(dst.join("sub/b.txt"), b"HELLO").unwrap();
-        let err = verify_tree(&dst, &records).unwrap_err();
+        let err = verify_tree(&dst, &records, &mut |_| {}, &|| false, &|| false).unwrap_err();
         assert!(matches!(err, TransferError::HashMismatch(_)));
     }
 
@@ -219,7 +276,7 @@ mod tests {
         let dst = root.path().join("staged");
         let records = copy_tree(&src, &dst, &mut |_| {}, &|| false).unwrap();
         fs::write(dst.join("a.bin"), b"short").unwrap();
-        let err = verify_tree(&dst, &records).unwrap_err();
+        let err = verify_tree(&dst, &records, &mut |_| {}, &|| false, &|| false).unwrap_err();
         assert!(matches!(err, TransferError::SizeMismatch(_)));
     }
 

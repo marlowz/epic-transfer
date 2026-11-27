@@ -13,6 +13,7 @@ use std::time::{Duration, SystemTime, UNIX_EPOCH};
 use tauri::{AppHandle, Emitter};
 
 static MOVE_CANCELLED: AtomicBool = AtomicBool::new(false);
+static VERIFY_SKIPPED: AtomicBool = AtomicBool::new(false);
 
 const MANIFESTS_DIR: &str = r"C:\ProgramData\Epic\EpicGamesLauncher\Data\Manifests";
 const EPIC_PROCESSES: [&str; 4] = [
@@ -65,6 +66,7 @@ pub struct PlanView {
 pub struct ResultView {
     leftover_source: Option<String>,
     backup_dir: String,
+    verify_skipped: bool,
 }
 
 pub fn status_str(s: &GameStatus) -> &'static str {
@@ -249,6 +251,12 @@ pub async fn cancel_move() -> Result<(), String> {
 }
 
 #[tauri::command]
+pub async fn skip_verify() -> Result<(), String> {
+    VERIFY_SKIPPED.store(true, Ordering::SeqCst);
+    Ok(())
+}
+
+#[tauri::command]
 pub async fn start_move(
     app: AppHandle,
     guid: String,
@@ -256,6 +264,7 @@ pub async fn start_move(
     folder_name: String,
 ) -> Result<ResultView, String> {
     MOVE_CANCELLED.store(false, Ordering::SeqCst);
+    VERIFY_SKIPPED.store(false, Ordering::SeqCst);
     tauri::async_runtime::spawn_blocking(move || {
         let game = find_game(&guid)?;
         check_not_running_now(&game)?;
@@ -265,16 +274,21 @@ pub async fn start_move(
         mover::preflight(&plan, free).map_err(|e| e.to_string())?;
         let outcome = mover::execute(
             &plan,
-            &mut |copied| {
-                let _ = app.emit("move-progress", copied);
+            &mut |p| {
+                let _ = match p {
+                    mover::Progress::Copy(n) => app.emit("move-progress", n),
+                    mover::Progress::Verify(n) => app.emit("verify-progress", n),
+                };
             },
             &|| MOVE_CANCELLED.load(Ordering::SeqCst),
+            &|| VERIFY_SKIPPED.load(Ordering::SeqCst),
         )
         .map_err(|e| e.to_string())?;
         let _ = manifest_update::prune_backups(&manifest_update::backup_root(), KEEP_BACKUPS);
         Ok(ResultView {
             leftover_source: outcome.leftover_source.map(|p| p.to_string_lossy().into_owned()),
             backup_dir: backup_dir.to_string_lossy().into_owned(),
+            verify_skipped: outcome.verify_skipped,
         })
     })
     .await

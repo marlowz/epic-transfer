@@ -101,12 +101,17 @@ $('folder').addEventListener('change', refreshPlan);
 $('cancel').addEventListener('click', () => { $('panel').hidden = true; });
 
 const isFinished = (m) => m.phase === 'done' || m.phase === 'error' || m.phase === 'cancelled';
-const movePct = (m) => (m.total ? Math.min(100, (m.copied / m.total) * 100) : 0);
+const doneBytes = (m) => (m.phase === 'verify' ? m.verified : m.copied);
+const movePct = (m) => (m.total ? Math.min(100, (doneBytes(m) / m.total) * 100) : 0);
 const withoutEndPunct = (s) => s.replace(/[.!?！？。]+$/, '');
 
 function moveEta(m) {
-  if (!m.copied || !m.total || m.phase !== 'copy') return '--:--';
-  const seconds = Math.max(0, Math.round(((performance.now() - m.started) / 1000) * (m.total - m.copied) / m.copied));
+  const verifying = m.phase === 'verify';
+  if (m.phase !== 'copy' && !verifying) return '--:--';
+  const done = verifying ? m.verified : m.copied;
+  const since = verifying ? m.verifyStarted : m.started;
+  if (!done || !m.total) return '--:--';
+  const seconds = Math.max(0, Math.round(((performance.now() - since) / 1000) * (m.total - done) / done));
   return `${pad2(Math.floor(seconds / 60))}:${pad2(seconds % 60)}`;
 }
 
@@ -117,17 +122,20 @@ function moveTitle(m) {
   if (m.cancelling) return t('cancelling');
   const alt = Math.floor((performance.now() - m.started) / 15000) % 2 === 1;
   const pct = `${movePct(m).toFixed(1)}%`;
-  if (m.phase === 'verify') return `${withoutEndPunct(t(alt ? 'phraseVerifyAlt' : 'phraseVerify'))} · ${pct}`;
-  return `${withoutEndPunct(t(alt ? 'phraseCopyAlt' : 'phraseCopy'))}. ${t('etaLabel', moveEta(m))} · ${pct}`;
+  const phrase = m.phase === 'verify'
+    ? withoutEndPunct(t(alt ? 'phraseVerifyAlt' : 'phraseVerify'))
+    : withoutEndPunct(t(alt ? 'phraseCopyAlt' : 'phraseCopy'));
+  return `${phrase}. ${t('etaLabel', moveEta(m))} · ${pct}`;
 }
 
 function renderMoveResult() {
   const m = state.move;
   const box = $('result');
   if (m.phase === 'done') {
-    const { leftoverSource, backupDir } = m.result;
+    const { leftoverSource, backupDir, verifySkipped } = m.result;
     const leftover = leftoverSource ? `<div class="warn-text">${t('moveLeftover', esc(leftoverSource))}</div>` : '';
-    box.innerHTML = `${leftover}<div class="done">${t('moveDone')}</div>`
+    const skipped = verifySkipped ? `<div class="warn-text">${t('verifySkipped')}</div>` : '';
+    box.innerHTML = `${leftover}${skipped}<div class="done">${t('moveDone')}</div>`
       + `<button class="backup-link" id="backup-link" type="button">${t('backupDir')}</button>`;
     $('backup-link').addEventListener('click', () => {
       invoke('plugin:opener|reveal_item_in_dir', { paths: [backupDir] });
@@ -149,8 +157,12 @@ function renderMove() {
   $('move-cancel').textContent = finished ? t('close') : t('cancel');
   $('move-title').textContent = moveTitle(m);
   $('bar').style.width = `${movePct(m).toFixed(1)}%`;
-  $('progress-text').textContent = t('progressOf', fmtBytes(m.copied), fmtBytes(m.total));
+  const counted = t('progressOf', fmtBytes(doneBytes(m)), fmtBytes(m.total));
+  $('progress-text').textContent = m.phase === 'verify' ? `${t('verifyLabel')}: ${counted}` : counted;
   $('percent').textContent = `${movePct(m).toFixed(1)}%`;
+  const canSkip = m.phase === 'verify' && !m.cancelling && !m.skipRequested;
+  $('move-skip').hidden = !canSkip;
+  $('move-skip').textContent = t('skipVerify');
   renderMoveResult();
 }
 
@@ -160,9 +172,12 @@ async function runMove() {
     game,
     total: game.sizeBytes,
     copied: 0,
+    verified: 0,
     started: performance.now(),
+    verifyStarted: 0,
     phase: 'copy',
     cancelling: false,
+    skipRequested: false,
     result: null,
     error: null,
   };
@@ -177,6 +192,7 @@ async function runMove() {
       folderName: $('folder').value.trim(),
     });
     move.copied = move.total;
+    if (!move.result.verifySkipped) move.verified = move.total;
     move.phase = 'done';
   } catch (e) {
     const text = String(e);
@@ -195,6 +211,14 @@ $('move-cancel').addEventListener('click', async () => {
   m.cancelling = true;
   renderMove();
   await invoke('cancel_move');
+});
+
+$('move-skip').addEventListener('click', async () => {
+  const m = state.move;
+  if (m.phase !== 'verify' || m.skipRequested) return;
+  m.skipRequested = true;
+  renderMove();
+  await invoke('skip_verify');
 });
 
 $('go').addEventListener('click', async () => {
@@ -234,7 +258,21 @@ listen('move-progress', (evt) => {
   const m = state.move;
   if (!m || m.phase !== 'copy') return;
   m.copied = evt.payload;
-  if (m.total && m.copied >= m.total) m.phase = 'verify';
+  if (m.total && m.copied >= m.total) {
+    m.phase = 'verify';
+    m.verifyStarted = performance.now();
+  }
+  renderMove();
+});
+
+listen('verify-progress', (evt) => {
+  const m = state.move;
+  if (!m || isFinished(m) || m.phase === 'done') return;
+  if (m.phase === 'copy') {
+    m.phase = 'verify';
+    m.verifyStarted = performance.now();
+  }
+  m.verified = evt.payload;
   renderMove();
 });
 
