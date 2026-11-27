@@ -1,5 +1,5 @@
 <!DOCTYPE html>
-<html lang="ru">
+<html lang="en">
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
@@ -79,6 +79,16 @@ body{background:#0c0d10 radial-gradient(circle at 70% -10%,#2a1a12 0,#121316 45%
 .game.disabled:hover{transform:none}
 .cell:has(.game.disabled):hover .flash{opacity:0}
 .result .err{color:#ff6b6b}
+.topbar-right{display:flex;align-items:center;gap:14px}
+.lang{position:relative}
+.lang button{padding:6px 10px;border-radius:8px;border:1px solid #ffffff18;background:#ffffff0a;color:inherit;cursor:pointer;font-size:12px}
+.lang-menu{position:absolute;right:0;top:calc(100% + 6px);min-width:160px;background:#15161a;border:1px solid #ffffff18;border-radius:10px;padding:6px;z-index:30}
+.lang-menu[hidden]{display:none}
+.lang-menu button{display:block;width:100%;text-align:left;border:0;background:none;padding:7px 10px;border-radius:6px;color:inherit;cursor:pointer;font-size:13px}
+.lang-menu button:hover,.lang-menu button.on{background:#ffffff10;color:var(--orange)}
+[dir=rtl] .info,[dir=rtl] .panel-card,[dir=rtl] .foot{text-align:right}
+[dir=rtl] .size{right:auto;left:10px}
+[dir=rtl] .arrow{right:auto;left:14px}
 .loader{position:fixed;inset:0;display:grid;place-items:center;background:#0c0d10;z-index:20;transition:opacity .3s ease}
 .loader[hidden]{display:none}
 .spinner{width:44px;height:44px;border-radius:50%;border:3px solid #ffffff1a;border-top-color:var(--orange);animation:spin .8s linear infinite}
@@ -87,20 +97,29 @@ body{background:#0c0d10 radial-gradient(circle at 70% -10%,#2a1a12 0,#121316 45%
 </head>
 <body>
 <div class="screen">
-  <div class="topbar"><div class="brand"><div class="mark">E</div> epic-transfer</div><div class="status"><i class="dot"></i> Epic Games Launcher найден</div></div>
-  <div class="hero"><div><h2>Выберите игру</h2><p id="hero-sub"></p></div></div>
+  <div class="topbar">
+    <div class="brand"><div class="mark">E</div> epic-transfer</div>
+    <div class="topbar-right">
+      <div class="status"><i class="dot"></i> <span data-i18n="appStatus"></span></div>
+      <div class="lang">
+        <button id="lang-btn" aria-haspopup="true" aria-expanded="false" data-i18n-title="settings"></button>
+        <div class="lang-menu" id="lang-menu" hidden></div>
+      </div>
+    </div>
+  </div>
+  <div class="hero"><div><h2 data-i18n="heroTitle"></h2><p id="hero-sub"></p></div></div>
   <div class="grid" id="grid"></div>
   <div class="panel" id="panel" hidden>
     <div class="panel-card">
       <h3 id="panel-title"></h3>
       <div id="drives"></div>
-      <label class="folder">Имя папки на диске
+      <label class="folder"><span data-i18n="folderLabel"></span>
         <input id="folder" type="text">
       </label>
       <div class="plan" id="plan"></div>
       <div class="actions">
-        <button id="cancel">Отмена</button>
-        <button id="go" class="primary" disabled>Перенести</button>
+        <button id="cancel" data-i18n="cancel"></button>
+        <button id="go" class="primary" disabled data-i18n="move"></button>
       </div>
       <div class="progress" id="progress" hidden><div class="bar"><i id="bar"></i></div><span id="progress-text"></span></div>
       <div class="result" id="result" hidden></div>
@@ -112,6 +131,7 @@ body{background:#0c0d10 radial-gradient(circle at 70% -10%,#2a1a12 0,#121316 45%
   </div>
 </div>
 <div class="loader" id="loader"><i class="spinner"></i></div>
+<script src="i18n.js"></script>
 <script src="app.js"></script>
 </body>
 </html>

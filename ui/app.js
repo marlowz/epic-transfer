@@ -1,12 +1,7 @@
 const { invoke } = window.__TAURI__.core;
 const { listen } = window.__TAURI__.event;
 
-const STATUS_TEXT = {
-  incomplete: 'неполная установка',
-  missingFolder: 'папка не найдена',
-};
-
-const state = { game: null, letter: null, drives: [] };
+const state = { games: [], game: null, letter: null, drives: [], result: null, moving: false };
 const $ = (id) => document.getElementById(id);
 
 const fmtGB = (bytes) => (bytes / 1e9).toFixed(1) + ' GB';
@@ -16,10 +11,10 @@ function gradientFor(i) {
   return 'a' + ((i % 8) + 1);
 }
 
-function renderGames(games) {
-  $('grid').innerHTML = games.map((g, i) => {
+function renderGames() {
+  $('grid').innerHTML = state.games.map((g, i) => {
     const ok = g.status === 'ok';
-    const sub = ok ? g.installDir : STATUS_TEXT[g.status];
+    const sub = ok ? g.installDir : t(g.status === 'incomplete' ? 'statusIncomplete' : 'statusMissing');
     const cover = g.coverUrl
       ? `<img src="${esc(g.coverUrl)}" alt="" loading="lazy" referrerpolicy="no-referrer" onerror="this.remove()">`
       : '';
@@ -32,26 +27,33 @@ function renderGames(games) {
       </div></div>`;
   }).join('');
   document.querySelectorAll('.game:not(.disabled)').forEach((el) => {
-    el.addEventListener('click', () => openPanel(games.find((g) => g.guid === el.dataset.guid)));
+    el.addEventListener('click', () => openPanel(state.games.find((g) => g.guid === el.dataset.guid)));
   });
-  $('hero-sub').textContent = `Найдено ${games.length} установленных игр`;
+  $('hero-sub').textContent = t('heroCount', state.games.length);
 }
 
 async function openPanel(game) {
   state.game = game;
   state.letter = null;
+  state.result = null;
   $('panel-title').textContent = game.name;
   $('folder').value = game.folderName;
-  $('plan').textContent = 'Выберите диск';
+  $('plan').textContent = t('chooseDrive');
+  $('cancel').textContent = t('cancel');
   $('go').disabled = true;
   $('progress').hidden = true;
   $('result').hidden = true;
   $('panel').hidden = false;
   state.drives = await invoke('list_drives');
+  renderDrives();
+}
+
+function renderDrives() {
+  if (!state.game) return;
   $('drives').innerHTML = state.drives.map((d) => {
-    const current = game.installDir.toUpperCase().startsWith(d.letter + ':');
-    return `<button class="drive-btn" data-letter="${d.letter}" ${current ? 'disabled' : ''}>
-      <span>${d.letter}:</span><span>${fmtGB(d.freeBytes)} свободно из ${fmtGB(d.totalBytes)}${current ? ' · здесь уже есть' : ''}</span>
+    const current = state.game.installDir.toUpperCase().startsWith(d.letter + ':');
+    return `<button class="drive-btn${d.letter === state.letter ? ' sel' : ''}" data-letter="${d.letter}" ${current ? 'disabled' : ''}>
+      <span>${d.letter}:</span><span>${t('freeOf', fmtGB(d.freeBytes), fmtGB(d.totalBytes))}${current ? ' · ' + t('alreadyHere') : ''}</span>
     </button>`;
   }).join('');
   document.querySelectorAll('.drive-btn:not([disabled])').forEach((b) => {
@@ -61,7 +63,7 @@ async function openPanel(game) {
 
 async function selectDrive(letter) {
   state.letter = letter;
-  document.querySelectorAll('.drive-btn').forEach((b) => b.classList.toggle('sel', b.dataset.letter === letter));
+  renderDrives();
   await refreshPlan();
 }
 
@@ -71,8 +73,8 @@ async function refreshPlan() {
   try {
     const p = await invoke('plan_move', { guid: state.game.guid, letter: state.letter, folderName: folder });
     const err = p.error ? `<div class="err">${esc(p.error)}</div>` : '';
-    $('plan').innerHTML = `Откуда: ${esc(p.sourceDir)}<br>Куда: ${esc(p.targetDir)}<br>`
-      + `Нужно места: ${fmtGB(p.requiredBytes)}, свободно: ${fmtGB(p.freeBytes)}${err}`;
+    $('plan').innerHTML = `${t('from')} ${esc(p.sourceDir)}<br>${t('to')} ${esc(p.targetDir)}<br>`
+      + `${t('needed')} ${fmtGB(p.requiredBytes)}, ${t('freeShort')} ${fmtGB(p.freeBytes)}${err}`;
     $('go').disabled = !!p.error;
   } catch (e) {
     $('plan').innerHTML = `<div class="err">${esc(String(e))}</div>`;
@@ -93,28 +95,77 @@ $('go').addEventListener('click', async () => {
       letter: state.letter,
       folderName: $('folder').value.trim(),
     });
-    $('progress-text').textContent = 'Готово';
+    state.result = { ok: true, r };
+    $('progress-text').textContent = t('done');
     $('bar').style.width = '100%';
-    const leftover = r.leftoverSource
-      ? `Перенос выполнен. Остались файлы в старой папке: ${esc(r.leftoverSource)}. Удалите вручную.`
-      : 'Перенос выполнен. Игра работает с нового места.';
-    $('result').innerHTML = `${leftover}<br>Резервная копия манифестов: ${esc(r.backupDir)}`;
   } catch (e) {
-    $('result').innerHTML = `<div class="err">Перенос не выполнен: ${esc(String(e))}</div>`;
+    state.result = { ok: false, error: String(e) };
+  }
+  renderResult();
+  $('cancel').textContent = t('close');
+});
+
+function renderResult() {
+  if (!state.result) return;
+  if (!state.result.ok) {
+    $('result').innerHTML = `<div class="err">${t('moveFailed')} ${esc(state.result.error)}</div>`;
+  } else {
+    const { r } = state.result;
+    const leftover = r.leftoverSource ? t('moveLeftover', esc(r.leftoverSource)) : t('moveDone');
+    $('result').innerHTML = `${leftover}<br>${t('backupDir')} ${esc(r.backupDir)}`;
   }
   $('result').hidden = false;
-  $('cancel').textContent = 'Закрыть';
-});
+}
 
 listen('move-progress', (evt) => {
   const total = state.game ? state.game.sizeBytes : 0;
   const pct = total ? Math.min(100, (evt.payload / total) * 100) : 0;
   $('bar').style.width = pct.toFixed(1) + '%';
-  $('progress-text').textContent = `${fmtGB(evt.payload)} из ${fmtGB(total)}`;
+  $('progress-text').textContent = t('progressOf', fmtGB(evt.payload), fmtGB(total));
 });
 
+function renderLanguageMenu() {
+  const current = getLanguage();
+  $('lang-menu').innerHTML = LANGUAGES.map((l) =>
+    `<button data-code="${l.code}" class="${l.code === current ? 'on' : ''}">${esc(l.name)}</button>`
+  ).join('');
+  $('lang-menu').querySelectorAll('button').forEach((b) => {
+    b.addEventListener('click', () => {
+      setLanguage(b.dataset.code);
+      $('lang-menu').hidden = true;
+      $('lang-btn').setAttribute('aria-expanded', 'false');
+    });
+  });
+}
+
+$('lang-btn').addEventListener('click', (e) => {
+  e.stopPropagation();
+  const menu = $('lang-menu');
+  menu.hidden = !menu.hidden;
+  $('lang-btn').setAttribute('aria-expanded', String(!menu.hidden));
+});
+document.addEventListener('click', () => { $('lang-menu').hidden = true; });
+
+window.addEventListener('languagechange', () => {
+  updateLanguageButton();
+  renderLanguageMenu();
+  renderGames();
+  $('cancel').textContent = state.result ? t('close') : t('cancel');
+  if (!state.game) return;
+  renderDrives();
+  renderResult();
+  if (!state.letter) $('plan').textContent = t('chooseDrive');
+});
+
+function updateLanguageButton() {
+  $('lang-btn').textContent = LANGUAGES.find((l) => l.code === getLanguage()).name;
+}
+
+updateLanguageButton();
+renderLanguageMenu();
+
 invoke('list_games')
-  .then(renderGames)
+  .then((games) => { state.games = games; renderGames(); })
   .catch((e) => {
     $('grid').innerHTML = `<div class="err">${esc(String(e))}</div>`;
   })
