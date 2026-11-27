@@ -93,6 +93,25 @@ body{background:#0c0d10 radial-gradient(circle at 70% -10%,#2a1a12 0,#121316 45%
 .loader[hidden]{display:none}
 .spinner{width:44px;height:44px;border-radius:50%;border:3px solid #ffffff1a;border-top-color:var(--orange);animation:spin .8s linear infinite}
 @keyframes spin{to{transform:rotate(360deg)}}
+.busy{position:fixed;left:50%;bottom:22px;transform:translateX(-50%);z-index:40;display:flex;align-items:center;gap:12px;padding:12px 18px;border-radius:14px;background:#15161a;border:1px solid #ffffff18;box-shadow:0 14px 40px #000a;font-size:13px;white-space:nowrap}
+.busy[hidden]{display:none}
+.busy .spinner{width:20px;height:20px;border-width:2px}
+.sheet-wrap{position:fixed;inset:0;background:#0006;display:flex;align-items:flex-end;justify-content:center;z-index:50}
+.sheet-wrap[hidden]{display:none}
+.sheet{width:min(520px,92vw);margin-bottom:0;background:#15161a;border:1px solid #ffffff18;border-bottom:0;border-radius:18px 18px 0 0;padding:28px 24px 26px;text-align:center;animation:sheetUp .45s cubic-bezier(.2,.7,.2,1)}
+@keyframes sheetUp{from{transform:translateY(100%);opacity:0}to{transform:translateY(0);opacity:1}}
+.sheet .warn{width:46px;height:46px;color:var(--orange);display:block;margin:0 auto 14px}
+.sheet h3{margin:0 0 8px;font-size:20px;letter-spacing:-.04em}
+.sheet p{margin:0 0 22px;color:#b5b8c0;font-size:14px;line-height:1.5}
+.sheet-actions{display:flex;justify-content:center;gap:16px}
+.sheet-btn{min-width:150px;padding:12px 18px;border-radius:12px;font:inherit;font-weight:700;cursor:pointer;color:inherit;background:transparent;border:1px solid var(--orange);transition:transform .4s cubic-bezier(.2,.7,.2,1),box-shadow .4s ease,background .3s ease,color .3s ease}
+.sheet-btn:hover{transform:rotateX(4deg) rotateY(-7deg) rotateZ(-1.2deg) translateY(-4px);box-shadow:0 0 0 2px var(--orange),0 16px 30px #000a,0 0 30px #ff7a1a55}
+.sheet-btn.yes{background:var(--orange);color:#140e0a}
+.done-wrap{text-align:center}
+.done-btn{margin:18px auto 14px;padding:18px 40px;font:inherit;font-size:18px;font-weight:800;border-radius:16px;border:0;background:var(--orange);color:#140e0a;cursor:default;box-shadow:0 0 40px #ff7a1a55}
+.backup-link{display:block;margin:0 auto;padding:4px 6px;background:none;border:0;color:var(--muted);font:inherit;font-size:11px;cursor:pointer;text-decoration:underline}
+.backup-link:hover{color:var(--orange)}
+.result .warn-text{color:#f0b35c;margin-bottom:6px}
 </style>
 </head>
 <body>
@@ -128,6 +147,18 @@ body{background:#0c0d10 radial-gradient(circle at 70% -10%,#2a1a12 0,#121316 45%
   <div class="foot">
     <a href="https://github.com/marlowz/epic-transfer" data-external title="GitHub"><svg viewBox="0 0 24 24"><path d="M12 .297c-6.63 0-12 5.373-12 12 0 5.303 3.438 9.8 8.205 11.385.6.113.82-.258.82-.577 0-.285-.01-1.04-.015-2.04-3.338.724-4.042-1.61-4.042-1.61C4.422 18.07 3.633 17.7 3.633 17.7c-1.087-.744.084-.729.084-.729 1.205.084 1.838 1.236 1.838 1.236 1.07 1.835 2.809 1.305 3.495.998.108-.776.417-1.305.76-1.605-2.665-.3-5.466-1.332-5.466-5.93 0-1.31.465-2.38 1.235-3.22-.135-.303-.54-1.523.105-3.176 0 0 1.005-.322 3.3 1.23.96-.267 1.98-.399 3-.405 1.02.006 2.04.138 3 .405 2.28-1.552 3.285-1.23 3.285-1.23.645 1.653.24 2.873.12 3.176.765.84 1.23 1.91 1.23 3.22 0 4.61-2.805 5.625-5.475 5.92.42.36.81 1.096.81 2.22 0 1.606-.015 2.896-.015 3.286 0 .315.21.69.825.57C20.565 22.092 24 17.592 24 12.297c0-6.627-5.373-12-12-12"/></svg></a>
     <a href="https://github.com/marlowz/epic-transfer?tab=GPL-3.0-1-ov-file" data-external>GPL-3.0 license</a>
+  </div>
+</div>
+<div class="busy" id="busy" hidden><i class="spinner"></i><span id="busy-text"></span></div>
+<div class="sheet-wrap" id="epic" hidden>
+  <div class="sheet" role="dialog" aria-modal="true">
+    <svg class="warn" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M10.29 3.86 1.82 18a2 2 0 0 0 1.71 3h16.94a2 2 0 0 0 1.71-3L13.71 3.86a2 2 0 0 0-3.42 0z"/><line x1="12" y1="9" x2="12" y2="13"/><line x1="12" y1="17" x2="12.01" y2="17"/></svg>
+    <h3 data-i18n="epicTitle"></h3>
+    <p data-i18n="epicSub"></p>
+    <div class="sheet-actions">
+      <button class="sheet-btn yes" id="epic-yes" data-i18n="epicYes"></button>
+      <button class="sheet-btn" id="epic-no" data-i18n="epicNo"></button>
+    </div>
   </div>
 </div>
 <div class="loader" id="loader"><i class="spinner"></i></div>

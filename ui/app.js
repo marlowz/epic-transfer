@@ -85,10 +85,31 @@ async function refreshPlan() {
 $('folder').addEventListener('change', refreshPlan);
 $('cancel').addEventListener('click', () => { $('panel').hidden = true; });
 
-$('go').addEventListener('click', async () => {
+const BUSY_PHRASES = ['phrase0', 'phrase1', 'phrase2'];
+let busyTimer = null;
+
+function startBusy() {
+  let i = 0;
+  $('busy-text').textContent = t(BUSY_PHRASES[0]);
+  $('busy').hidden = false;
+  busyTimer = setInterval(() => {
+    i = (i + 1) % BUSY_PHRASES.length;
+    $('busy-text').textContent = t(BUSY_PHRASES[i]);
+  }, 2800);
+}
+
+function stopBusy() {
+  clearInterval(busyTimer);
+  $('busy').hidden = true;
+}
+
+async function runMove() {
   $('go').disabled = true;
   $('progress').hidden = false;
+  $('bar').style.width = '0%';
+  $('progress-text').textContent = '';
   $('result').hidden = true;
+  startBusy();
   try {
     const r = await invoke('start_move', {
       guid: state.game.guid,
@@ -100,9 +121,49 @@ $('go').addEventListener('click', async () => {
     $('bar').style.width = '100%';
   } catch (e) {
     state.result = { ok: false, error: String(e) };
+    $('progress').hidden = true;
+  } finally {
+    stopBusy();
   }
   renderResult();
   $('cancel').textContent = t('close');
+}
+
+$('go').addEventListener('click', async () => {
+  $('go').disabled = true;
+  let running = [];
+  try {
+    running = await invoke('epic_running');
+  } catch (e) {
+    state.result = { ok: false, error: String(e) };
+    renderResult();
+    $('go').disabled = false;
+    return;
+  }
+  if (running.length) {
+    $('epic').hidden = false;
+    $('go').disabled = false;
+    return;
+  }
+  await runMove();
+});
+
+$('epic-no').addEventListener('click', () => {
+  $('epic').hidden = true;
+  $('go').disabled = false;
+});
+
+$('epic-yes').addEventListener('click', async () => {
+  $('epic').hidden = true;
+  try {
+    await invoke('close_epic');
+  } catch (e) {
+    state.result = { ok: false, error: String(e) };
+    renderResult();
+    $('go').disabled = false;
+    return;
+  }
+  await runMove();
 });
 
 function renderResult() {
@@ -111,8 +172,15 @@ function renderResult() {
     $('result').innerHTML = `<div class="err">${t('moveFailed')} ${esc(state.result.error)}</div>`;
   } else {
     const { r } = state.result;
-    const leftover = r.leftoverSource ? t('moveLeftover', esc(r.leftoverSource)) : t('moveDone');
-    $('result').innerHTML = `${leftover}<br>${t('backupDir')} ${esc(r.backupDir)}`;
+    const leftover = r.leftoverSource
+      ? `<div class="warn-text">${t('moveLeftover', esc(r.leftoverSource))}</div>`
+      : '';
+    $('result').innerHTML = `<div class="done-wrap">${leftover}`
+      + `<button class="done-btn" type="button" tabindex="-1">${t('moveDone')}</button>`
+      + `<button class="backup-link" id="backup-link" type="button">${t('backupDir')}</button></div>`;
+    $('backup-link').addEventListener('click', () => {
+      invoke('plugin:opener|reveal_item_in_dir', { paths: [r.backupDir] });
+    });
   }
   $('result').hidden = false;
 }
