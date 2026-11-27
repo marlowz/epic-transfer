@@ -26,6 +26,7 @@ pub struct MovePlan {
     pub target: PathBuf,
     pub staging: PathBuf,
     pub manifests_dir: PathBuf,
+    pub installed_list: PathBuf,
     pub backup_dir: PathBuf,
     pub size_bytes: u64,
 }
@@ -41,6 +42,7 @@ pub fn make_plan(
     folder_name: &str,
     size_bytes: u64,
     manifests_dir: &Path,
+    installed_list: &Path,
     backup_dir: &Path,
 ) -> MovePlan {
     MovePlan {
@@ -49,6 +51,7 @@ pub fn make_plan(
         target: target_root.join("epic games").join(folder_name),
         staging: transfer::staging_dir(target_root, folder_name),
         manifests_dir: manifests_dir.to_path_buf(),
+        installed_list: installed_list.to_path_buf(),
         backup_dir: backup_dir.to_path_buf(),
         size_bytes,
     }
@@ -87,16 +90,25 @@ pub fn execute(plan: &MovePlan, progress: &mut dyn FnMut(u64)) -> Result<MoveOut
 
 fn switch_manifests(plan: &MovePlan) -> Result<(), MoveError> {
     let affected = manifest_update::find_affected(&plan.manifests_dir, &plan.source)?;
-    let backups = manifest_update::backup_files(&affected, &plan.backup_dir)?;
+    let mut files = affected.clone();
+    files.push(plan.installed_list.clone());
+    let backups = manifest_update::backup_files(&files, &plan.backup_dir)?;
     for (i, f) in affected.iter().enumerate() {
         if let Err(e) = manifest_update::rewrite_file(f, &plan.source, &plan.target) {
-            return match manifest_update::restore(&backups[..i]) {
-                Ok(()) => Err(e.into()),
-                Err(_) => Err(MoveError::RollbackFailed(plan.backup_dir.clone())),
-            };
+            return rollback(&backups[..i], e.into(), plan);
         }
     }
+    if let Err(e) = manifest_update::rewrite_installed(&plan.installed_list, &plan.source, &plan.target) {
+        return rollback(&backups[..affected.len()], e.into(), plan);
+    }
     Ok(())
+}
+
+fn rollback(backups: &[manifest_update::Backup], cause: MoveError, plan: &MovePlan) -> Result<(), MoveError> {
+    match manifest_update::restore(backups) {
+        Ok(()) => Err(cause),
+        Err(_) => Err(MoveError::RollbackFailed(plan.backup_dir.clone())),
+    }
 }
 
 fn remove_staging(plan: &MovePlan) {
@@ -141,6 +153,11 @@ mod tests {
             fs::create_dir_all(&m).unwrap();
             fs::write(m.join("1.item"), item(&src.to_string_lossy().replace('\\', "\\\\"), "Game")).unwrap();
             fs::create_dir_all(root.path().join("dst")).unwrap();
+            fs::write(
+                root.path().join("LauncherInstalled.dat"),
+                format!(r#"{{"InstallationList":[{{"InstallLocation":"{}","AppName":"Game"}}]}}"#, src.to_string_lossy().replace('\\', "\\\\")),
+            )
+            .unwrap();
             Fixture { root }
         }
 
@@ -152,6 +169,7 @@ mod tests {
                 "Game",
                 4096 + 4,
                 &self.root.path().join("Manifests"),
+                &self.root.path().join("LauncherInstalled.dat"),
                 &self.root.path().join("bk"),
             )
         }
@@ -177,6 +195,27 @@ mod tests {
         )
         .unwrap();
         assert_eq!(normalize_path(v["InstallLocation"].as_str().unwrap()), plan.target);
+
+        let installed: serde_json::Value = serde_json::from_str(
+            &fs::read_to_string(f.root.path().join("LauncherInstalled.dat")).unwrap(),
+        )
+        .unwrap();
+        let loc = installed["InstallationList"][0]["InstallLocation"].as_str().unwrap();
+        assert_eq!(normalize_path(loc), plan.target);
+    }
+
+    #[test]
+    fn installed_list_failure_restores_manifests_too() {
+        let f = Fixture::new();
+        let plan = f.plan();
+        let m = f.root.path().join("Manifests");
+        let original_1 = fs::read_to_string(m.join("1.item")).unwrap();
+        fs::create_dir_all(f.root.path().join("LauncherInstalled.dat.tmp")).unwrap();
+
+        let err = execute(&plan, &mut |_| {}).unwrap_err();
+        assert!(matches!(err, MoveError::Manifest(_)));
+        assert_eq!(fs::read_to_string(m.join("1.item")).unwrap(), original_1);
+        assert!(plan.source.join("game.exe").exists());
     }
 
     #[test]

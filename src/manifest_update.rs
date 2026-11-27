@@ -64,11 +64,29 @@ pub fn rewrite_file(path: &Path, old_dir: &Path, new_dir: &Path) -> Result<(), M
             }
         }
     }
+    write_json_atomic(path, &v)
+}
+
+pub fn rewrite_installed(path: &Path, old_dir: &Path, new_dir: &Path) -> Result<(), ManifestError> {
+    let mut v: serde_json::Value = serde_json::from_str(&fs::read_to_string(path)?)?;
+    if let Some(list) = v["InstallationList"].as_array_mut() {
+        for entry in list {
+            if let Some(old_val) = entry["InstallLocation"].as_str() {
+                if let Some(new_val) = rewrite_prefix(old_val, old_dir, new_dir) {
+                    entry["InstallLocation"] = serde_json::Value::String(new_val);
+                }
+            }
+        }
+    }
+    write_json_atomic(path, &v)
+}
+
+fn write_json_atomic(path: &Path, v: &serde_json::Value) -> Result<(), ManifestError> {
     let tmp = path.with_file_name(format!(
         "{}.tmp",
         path.file_name().unwrap_or_default().to_string_lossy()
     ));
-    fs::write(&tmp, serde_json::to_string(&v)?)?;
+    fs::write(&tmp, serde_json::to_string(v)?)?;
     if let Err(e) = fs::rename(&tmp, path) {
         let _ = fs::remove_file(&tmp);
         return Err(e.into());
@@ -136,6 +154,25 @@ mod tests {
         assert_eq!(v["StagingLocation"], r"E:\games\Game\.egstore\bps");
         assert_eq!(v["DisplayName"], "Main");
         assert!(!root.path().join("1.item.tmp").exists());
+    }
+
+    #[test]
+    fn rewrite_installed_moves_only_matching_entries() {
+        let root = tempfile::tempdir().unwrap();
+        let f = root.path().join("LauncherInstalled.dat");
+        fs::write(
+            &f,
+            r#"{"InstallationList":[{"InstallLocation":"D:\\epic games/Game","AppName":"Game"},{"InstallLocation":"D:\\epic games\\Other","AppName":"Other"}]}"#,
+        )
+        .unwrap();
+
+        rewrite_installed(&f, Path::new(r"D:\epic games\Game"), Path::new(r"E:\g\Game")).unwrap();
+
+        let v: serde_json::Value = serde_json::from_str(&fs::read_to_string(&f).unwrap()).unwrap();
+        let list = v["InstallationList"].as_array().unwrap();
+        assert_eq!(list[0]["InstallLocation"], r"E:\g\Game");
+        assert_eq!(list[0]["AppName"], "Game");
+        assert_eq!(list[1]["InstallLocation"], r"D:\epic games\Other");
     }
 
     #[test]

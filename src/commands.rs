@@ -11,6 +11,7 @@ use tauri::{AppHandle, Emitter};
 const MANIFESTS_DIR: &str = r"C:\ProgramData\Epic\EpicGamesLauncher\Data\Manifests";
 const LAUNCHER_PROCESSES: [&str; 2] = ["EpicGamesLauncher.exe", "EpicWebHelper.exe"];
 const CATCACHE_PATH: &str = r"C:\ProgramData\Epic\EpicGamesLauncher\Data\Catalog\catcache.bin";
+const INSTALLED_LIST_PATH: &str = r"C:\ProgramData\Epic\UnrealEngineLauncher\LauncherInstalled.dat";
 
 #[derive(Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -95,6 +96,7 @@ fn build_plan(game: &Game, letter: &str, folder_name: &str, backup_dir: &Path) -
         folder_name,
         game.size_bytes,
         &manifests_dir(),
+        Path::new(INSTALLED_LIST_PATH),
         backup_dir,
     ))
 }
