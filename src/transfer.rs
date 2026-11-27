@@ -1,5 +1,6 @@
 use sha2::{Digest, Sha256};
-use std::fs::{self, File};
+use std::collections::HashMap;
+use std::fs::{self, File, OpenOptions};
 use std::io::{Read, Write};
 use std::path::{Path, PathBuf};
 use thiserror::Error;
@@ -39,88 +40,145 @@ pub fn io_path(p: &Path) -> PathBuf {
     }
 }
 
+pub fn journal_path(staging: &Path) -> PathBuf {
+    let mut name = staging.as_os_str().to_owned();
+    name.push(".journal");
+    PathBuf::from(name)
+}
+
+pub fn clear_journal(staging: &Path) {
+    let _ = fs::remove_file(io_path(&journal_path(staging)));
+}
+
 pub fn copy_tree(
     src: &Path,
     dst: &Path,
     progress: &mut dyn FnMut(u64),
     cancelled: &dyn Fn() -> bool,
 ) -> Result<Vec<FileRecord>, TransferError> {
-    let mut records = Vec::new();
-    let mut copied = 0u64;
-    copy_dir(src, dst, Path::new(""), &mut records, &mut copied, progress, cancelled)?;
-    Ok(records)
+    fs::create_dir_all(io_path(dst))?;
+    let journal_file = io_path(&journal_path(dst));
+    let known = read_journal(&journal_file);
+    let journal = OpenOptions::new().create(true).append(true).open(&journal_file)?;
+    let mut copier = Copier { dst, known, journal, records: Vec::new(), copied: 0, progress, cancelled };
+    copier.copy_dir(src, Path::new(""))?;
+    Ok(copier.records)
 }
 
-fn copy_dir(
-    src: &Path,
-    dst: &Path,
-    rel: &Path,
-    records: &mut Vec<FileRecord>,
-    copied: &mut u64,
-    progress: &mut dyn FnMut(u64),
-    cancelled: &dyn Fn() -> bool,
-) -> Result<(), TransferError> {
-    if cancelled() {
-        return Err(TransferError::Cancelled);
-    }
-    fs::create_dir_all(io_path(&dst.join(rel)))?;
-    for entry in fs::read_dir(io_path(&src.join(rel)))? {
-        if cancelled() {
+type Journal = HashMap<PathBuf, (u64, [u8; 32])>;
+
+struct Copier<'a> {
+    dst: &'a Path,
+    known: Journal,
+    journal: File,
+    records: Vec<FileRecord>,
+    copied: u64,
+    progress: &'a mut dyn FnMut(u64),
+    cancelled: &'a dyn Fn() -> bool,
+}
+
+impl Copier<'_> {
+    fn copy_dir(&mut self, src: &Path, rel: &Path) -> Result<(), TransferError> {
+        if (self.cancelled)() {
             return Err(TransferError::Cancelled);
         }
-        let entry = entry?;
-        let child_rel = rel.join(entry.file_name());
-        let ty = entry.file_type()?;
-        if ty.is_dir() {
-            copy_dir(src, dst, &child_rel, records, copied, progress, cancelled)?;
-        } else if ty.is_file() {
-            let from = io_path(&src.join(&child_rel));
-            let to = io_path(&dst.join(&child_rel));
-            let (size, sha256) = source_hash(&from, cancelled)?;
-            let mut in_file = 0u64;
-            let existing = hash_file(&to, cancelled, &mut |n| {
-                in_file += n;
-                progress(*copied + in_file);
-            });
-            if let Ok((existing_size, existing_sha)) = existing {
-                if existing_size == size && existing_sha == sha256 {
-                    *copied += size;
-                    progress(*copied);
-                    records.push(FileRecord { rel: child_rel, size, sha256 });
-                    continue;
-                }
+        fs::create_dir_all(io_path(&self.dst.join(rel)))?;
+        for entry in fs::read_dir(io_path(&src.join(rel)))? {
+            if (self.cancelled)() {
+                return Err(TransferError::Cancelled);
             }
-            copy_file(&from, &to, copied, progress, cancelled)?;
-            records.push(FileRecord { rel: child_rel, size, sha256 });
+            let entry = entry?;
+            let child_rel = rel.join(entry.file_name());
+            let ty = entry.file_type()?;
+            if ty.is_dir() {
+                self.copy_dir(src, &child_rel)?;
+            } else if ty.is_file() {
+                self.copy_one(src, &child_rel)?;
+            }
         }
+        Ok(())
     }
-    Ok(())
+
+    fn copy_one(&mut self, src: &Path, rel: &Path) -> Result<(), TransferError> {
+        let from = io_path(&src.join(rel));
+        let to = io_path(&self.dst.join(rel));
+        if let Some((size, sha256)) = self.known.get(rel).copied() {
+            let same_len = |p: &Path| fs::metadata(p).is_ok_and(|m| m.len() == size);
+            if same_len(&from) && same_len(&to) {
+                self.copied += size;
+                (self.progress)(self.copied);
+                self.records.push(FileRecord { rel: rel.to_path_buf(), size, sha256 });
+                return Ok(());
+            }
+        }
+        let (size, sha256) = self.copy_file(&from, &to)?;
+        let record = FileRecord { rel: rel.to_path_buf(), size, sha256 };
+        self.journal_record(&record)?;
+        self.records.push(record);
+        Ok(())
+    }
+
+    fn copy_file(&mut self, from: &Path, to: &Path) -> Result<(u64, [u8; 32]), TransferError> {
+        let mut reader = File::open(from)?;
+        let mut writer = File::create(to)?;
+        let mut hasher = Sha256::new();
+        let mut buf = vec![0u8; BUF];
+        let mut size = 0u64;
+        loop {
+            if (self.cancelled)() {
+                return Err(TransferError::Cancelled);
+            }
+            let n = reader.read(&mut buf)?;
+            if n == 0 {
+                break;
+            }
+            hasher.update(&buf[..n]);
+            writer.write_all(&buf[..n])?;
+            size += n as u64;
+            self.copied += n as u64;
+            (self.progress)(self.copied);
+        }
+        writer.sync_all()?;
+        Ok((size, hasher.finalize().into()))
+    }
+
+    fn journal_record(&mut self, rec: &FileRecord) -> Result<(), TransferError> {
+        let line = format!("{} {} {}\n", rec.size, to_hex(&rec.sha256), rec.rel.to_string_lossy());
+        self.journal.write_all(line.as_bytes())?;
+        self.journal.sync_data()?;
+        Ok(())
+    }
 }
 
-fn copy_file(
-    from: &Path,
-    to: &Path,
-    copied: &mut u64,
-    progress: &mut dyn FnMut(u64),
-    cancelled: &dyn Fn() -> bool,
-) -> Result<(), TransferError> {
-    let mut reader = File::open(from)?;
-    let mut writer = File::create(to)?;
-    let mut buf = vec![0u8; BUF];
-    loop {
-        if cancelled() {
-            return Err(TransferError::Cancelled);
-        }
-        let n = reader.read(&mut buf)?;
-        if n == 0 {
-            break;
-        }
-        writer.write_all(&buf[..n])?;
-        *copied += n as u64;
-        progress(*copied);
+fn read_journal(path: &Path) -> Journal {
+    let Ok(text) = fs::read_to_string(path) else {
+        return HashMap::new();
+    };
+    text.split_inclusive('\n')
+        .filter_map(|line| {
+            let line = line.strip_suffix('\n')?;
+            let mut parts = line.splitn(3, ' ');
+            let size = parts.next()?.parse().ok()?;
+            let sha256 = from_hex(parts.next()?)?;
+            let rel = PathBuf::from(parts.next()?);
+            Some((rel, (size, sha256)))
+        })
+        .collect()
+}
+
+fn to_hex(bytes: &[u8; 32]) -> String {
+    bytes.iter().map(|b| format!("{b:02x}")).collect()
+}
+
+fn from_hex(s: &str) -> Option<[u8; 32]> {
+    if s.len() != 64 {
+        return None;
     }
-    writer.sync_all()?;
-    Ok(())
+    let mut out = [0u8; 32];
+    for (i, byte) in out.iter_mut().enumerate() {
+        *byte = u8::from_str_radix(s.get(2 * i..2 * i + 2)?, 16).ok()?;
+    }
+    Some(out)
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -163,10 +221,6 @@ pub fn verify_tree(
     Ok(VerifyOutcome::Verified)
 }
 
-fn source_hash(path: &Path, cancelled: &dyn Fn() -> bool) -> Result<(u64, [u8; 32]), TransferError> {
-    hash_file(path, cancelled, &mut |_| {})
-}
-
 fn hash_file(
     path: &Path,
     stop: &dyn Fn() -> bool,
@@ -194,6 +248,7 @@ fn hash_file(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::cell::Cell;
 
     fn make_source(root: &Path) -> PathBuf {
         let src = root.join("Game");
@@ -231,15 +286,41 @@ mod tests {
     }
 
     #[test]
-    fn resumed_file_reports_progress_while_hashing() {
+    fn resume_skips_journaled_files_without_reading_source() {
+        let root = tempfile::tempdir().unwrap();
+        let src = make_source(root.path());
+        let dst = root.path().join("staged");
+        let first = copy_tree(&src, &dst, &mut |_| {}, &|| false).unwrap();
+        fs::write(src.join("a.bin"), vec![9u8; 3 * 1024 * 1024 + 11]).unwrap();
+        let second = copy_tree(&src, &dst, &mut |_| {}, &|| false).unwrap();
+        assert_eq!(second, first);
+    }
+
+    #[test]
+    fn resume_progress_never_goes_backwards() {
         let root = tempfile::tempdir().unwrap();
         let src = make_source(root.path());
         let dst = root.path().join("staged");
         copy_tree(&src, &dst, &mut |_| {}, &|| false).unwrap();
+        fs::remove_file(journal_path(&dst)).unwrap();
+        fs::write(dst.join("a.bin"), vec![0u8; 3 * 1024 * 1024 + 11]).unwrap();
         let mut seen = Vec::new();
         copy_tree(&src, &dst, &mut |n| seen.push(n), &|| false).unwrap();
-        assert!(seen.contains(&(1u64 << 20)), "no mid-file progress: {seen:?}");
-        assert!(seen.windows(2).all(|w| w[0] <= w[1]));
+        assert!(seen.windows(2).all(|w| w[0] <= w[1]), "progress went backwards: {seen:?}");
+        assert_eq!(seen.last(), Some(&(3 * 1024 * 1024 + 11 + 5)));
+    }
+
+    #[test]
+    fn cancelled_copy_resumes_to_verifiable_copy() {
+        let root = tempfile::tempdir().unwrap();
+        let src = make_source(root.path());
+        let dst = root.path().join("staged");
+        let bytes = Cell::new(0u64);
+        let err = copy_tree(&src, &dst, &mut |n| bytes.set(n), &|| bytes.get() > 1 << 20).unwrap_err();
+        assert!(matches!(err, TransferError::Cancelled));
+        let records = copy_tree(&src, &dst, &mut |_| {}, &|| false).unwrap();
+        assert_eq!(records.len(), 3);
+        verify_tree(&dst, &records, &mut |_| {}, &|| false, &|| false).unwrap();
     }
 
     #[test]

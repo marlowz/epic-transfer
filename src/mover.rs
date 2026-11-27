@@ -106,6 +106,7 @@ pub fn execute(
         remove_staging(plan);
         return Err(e.into());
     }
+    transfer::clear_journal(&plan.staging);
     if let Err(e) = switch_manifests(plan) {
         let _ = fs::remove_dir_all(&plan.target);
         return Err(e);
@@ -144,6 +145,7 @@ fn rollback(backups: &[manifest_update::Backup], cause: MoveError, plan: &MovePl
 
 pub fn remove_staging(plan: &MovePlan) {
     let _ = fs::remove_dir_all(&plan.staging);
+    transfer::clear_journal(&plan.staging);
     if let Some(parent) = plan.staging.parent() {
         let _ = fs::remove_dir(parent);
     }
@@ -215,6 +217,7 @@ mod tests {
         assert!(outcome.leftover_source.is_none());
         assert!(!plan.source.exists());
         assert!(!plan.staging.exists());
+        assert!(!transfer::journal_path(&plan.staging).exists());
         assert_eq!(fs::read(plan.target.join("game.exe")).unwrap().len(), 4096);
         assert_eq!(
             fs::read(plan.target.join(".egstore").join("bps").join("meta.bin")).unwrap(),
