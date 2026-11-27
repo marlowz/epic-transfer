@@ -64,14 +64,22 @@ pub fn preflight(plan: &MovePlan, free_bytes: u64) -> Result<(), MoveError> {
     Ok(())
 }
 
-pub fn execute(plan: &MovePlan, progress: &mut dyn FnMut(u64)) -> Result<MoveOutcome, MoveError> {
-    let records = match transfer::copy_tree(&plan.source, &plan.staging, progress) {
+pub fn execute(
+    plan: &MovePlan,
+    progress: &mut dyn FnMut(u64),
+    cancelled: &dyn Fn() -> bool,
+) -> Result<MoveOutcome, MoveError> {
+    let records = match transfer::copy_tree(&plan.source, &plan.staging, progress, cancelled) {
         Ok(r) => r,
+        Err(TransferError::Cancelled) => return Err(TransferError::Cancelled.into()),
         Err(e) => {
             remove_staging(plan);
             return Err(e.into());
         }
     };
+    if cancelled() {
+        return Err(TransferError::Cancelled.into());
+    }
     if let Err(e) = transfer::verify_tree(&plan.staging, &records) {
         remove_staging(plan);
         return Err(e.into());
@@ -111,7 +119,7 @@ fn rollback(backups: &[manifest_update::Backup], cause: MoveError, plan: &MovePl
     }
 }
 
-fn remove_staging(plan: &MovePlan) {
+pub fn remove_staging(plan: &MovePlan) {
     let _ = fs::remove_dir_all(&plan.staging);
     if let Some(parent) = plan.staging.parent() {
         let _ = fs::remove_dir(parent);
@@ -179,7 +187,7 @@ mod tests {
     fn full_move_copies_updates_manifest_and_removes_source() {
         let f = Fixture::new();
         let plan = f.plan();
-        let outcome = execute(&plan, &mut |_| {}).unwrap();
+        let outcome = execute(&plan, &mut |_| {}, &|| false).unwrap();
 
         assert!(outcome.leftover_source.is_none());
         assert!(!plan.source.exists());
@@ -212,7 +220,7 @@ mod tests {
         let original_1 = fs::read_to_string(m.join("1.item")).unwrap();
         fs::create_dir_all(f.root.path().join("LauncherInstalled.dat.tmp")).unwrap();
 
-        let err = execute(&plan, &mut |_| {}).unwrap_err();
+        let err = execute(&plan, &mut |_| {}, &|| false).unwrap_err();
         assert!(matches!(err, MoveError::Manifest(_)));
         assert_eq!(fs::read_to_string(m.join("1.item")).unwrap(), original_1);
         assert!(plan.source.join("game.exe").exists());
@@ -231,7 +239,7 @@ mod tests {
         .unwrap();
         fs::create_dir_all(m.join("2.item.tmp")).unwrap();
 
-        let err = execute(&plan, &mut |_| {}).unwrap_err();
+        let err = execute(&plan, &mut |_| {}, &|| false).unwrap_err();
         assert!(matches!(err, MoveError::Manifest(_)));
         assert_eq!(fs::read_to_string(m.join("1.item")).unwrap(), original_1);
         assert!(plan.source.join("game.exe").exists());

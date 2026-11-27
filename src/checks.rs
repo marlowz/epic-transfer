@@ -1,3 +1,4 @@
+use crate::manifests::is_inside;
 use std::fs;
 use std::path::{Component, Path, PathBuf};
 use thiserror::Error;
@@ -33,6 +34,7 @@ pub enum CheckError {
 
 #[derive(Debug, Clone)]
 pub struct ProcInfo {
+    pub pid: u32,
     pub name: String,
     pub path: Option<PathBuf>,
 }
@@ -53,7 +55,7 @@ pub fn check_paths(source: &Path, target: &Path) -> Result<(), CheckError> {
     if !source.is_dir() {
         return Err(CheckError::SourceMissing(source.to_path_buf()));
     }
-    if target.starts_with(source) {
+    if is_inside(target, source) {
         return Err(CheckError::TargetInsideSource);
     }
     if target.exists() {
@@ -92,18 +94,10 @@ pub fn check_writable(dir: &Path) -> Result<(), CheckError> {
     }
 }
 
-pub fn check_not_running(
-    procs: &[ProcInfo],
-    launcher_names: &[&str],
-    game_exe: &str,
-    install_dir: &Path,
-) -> Result<(), CheckError> {
+pub fn check_not_running(procs: &[ProcInfo], game_exe: &str, install_dir: &Path) -> Result<(), CheckError> {
     for p in procs {
-        if launcher_names.iter().any(|n| n.eq_ignore_ascii_case(&p.name)) {
-            return Err(CheckError::LauncherRunning(p.name.clone()));
-        }
         let by_name = p.name.eq_ignore_ascii_case(game_exe);
-        let by_path = p.path.as_deref().is_some_and(|x| x.starts_with(install_dir));
+        let by_path = p.path.as_deref().is_some_and(|x| is_inside(x, install_dir));
         if by_name || by_path {
             return Err(CheckError::GameRunning(p.name.clone()));
         }
@@ -124,7 +118,7 @@ pub fn running_processes() -> Vec<ProcInfo> {
             loop {
                 let name = wide_to_string(&entry.szExeFile);
                 let path = process_image_path(entry.th32ProcessID);
-                out.push(ProcInfo { name, path });
+                out.push(ProcInfo { pid: entry.th32ProcessID, name, path });
                 if Process32NextW(snap, &mut entry) == 0 {
                     break;
                 }
@@ -204,32 +198,30 @@ mod tests {
     }
 
     #[test]
+    fn target_inside_source_ignores_case_and_separators() {
+        let root = tempfile::tempdir().unwrap();
+        let src = root.path().join("Game");
+        fs::create_dir_all(&src).unwrap();
+        let target = PathBuf::from(src.to_string_lossy().to_lowercase().replace('\\', "/") + "/nested");
+        assert!(matches!(check_paths(&src, &target), Err(CheckError::TargetInsideSource)));
+    }
+
+    #[test]
     fn running_game_matches_by_exe_name_case_insensitive() {
-        let procs = vec![ProcInfo { name: "Brotato.EXE".into(), path: None }];
-        let r = check_not_running(&procs, &[], "brotato.exe", Path::new(r"D:\games\Brotato"));
+        let procs = vec![ProcInfo { pid: 1, name: "Brotato.EXE".into(), path: None }];
+        let r = check_not_running(&procs, "brotato.exe", Path::new(r"D:\games\Brotato"));
         assert!(matches!(r, Err(CheckError::GameRunning(_))));
     }
 
     #[test]
     fn process_inside_install_dir_blocks_move() {
         let procs = vec![ProcInfo {
+            pid: 1,
             name: "helper.exe".into(),
             path: Some(PathBuf::from(r"D:\games\Brotato\bin\helper.exe")),
         }];
-        let r = check_not_running(&procs, &[], "brotato.exe", Path::new(r"D:\games\Brotato"));
+        let r = check_not_running(&procs, "brotato.exe", Path::new(r"D:\games\Brotato"));
         assert!(matches!(r, Err(CheckError::GameRunning(_))));
-    }
-
-    #[test]
-    fn launcher_running_blocks_move() {
-        let procs = vec![ProcInfo { name: "EpicGamesLauncher.exe".into(), path: None }];
-        let r = check_not_running(
-            &procs,
-            &["EpicGamesLauncher.exe", "EpicWebHelper.exe"],
-            "x.exe",
-            Path::new(r"D:\g"),
-        );
-        assert!(matches!(r, Err(CheckError::LauncherRunning(_))));
     }
 
     #[test]

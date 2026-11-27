@@ -1,17 +1,30 @@
 use crate::catalog;
-use crate::checks::{self, ProcInfo};
+use crate::checks::{self, CheckError, ProcInfo};
 use crate::manifest_update;
+use crate::manifests::is_inside;
 use crate::mover::{self, MoveError, MovePlan};
 use crate::scan::{self, Game, GameStatus};
 use serde::Serialize;
 use std::os::windows::process::CommandExt;
 use std::path::{Path, PathBuf};
 use std::process::Command;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
-use tauri::{AppHandle, Emitter};
+use tauri::{AppHandle, Emitter, Manager, WebviewUrl, WebviewWindowBuilder};
+
+static MOVE_CANCELLED: AtomicBool = AtomicBool::new(false);
 
 const MANIFESTS_DIR: &str = r"C:\ProgramData\Epic\EpicGamesLauncher\Data\Manifests";
-const LAUNCHER_PROCESSES: [&str; 2] = ["EpicGamesLauncher.exe", "EpicWebHelper.exe"];
+const EPIC_PROCESSES: [&str; 4] = [
+    "EpicGamesLauncher.exe",
+    "EpicWebHelper.exe",
+    "UnrealCEFSubProcess.exe",
+    "CrashReportClient.exe",
+];
+const EPIC_DIRS: [&str; 2] = [
+    r"C:\Program Files (x86)\Epic Games\Launcher",
+    r"C:\Program Files\Epic Games\Launcher",
+];
 const CATCACHE_PATH: &str = r"C:\ProgramData\Epic\EpicGamesLauncher\Data\Catalog\catcache.bin";
 const INSTALLED_LIST_PATH: &str = r"C:\ProgramData\Epic\UnrealEngineLauncher\LauncherInstalled.dat";
 const KEEP_BACKUPS: usize = 5;
@@ -75,6 +88,13 @@ fn manifests_dir() -> PathBuf {
     PathBuf::from(MANIFESTS_DIR)
 }
 
+fn encode_query(value: &str) -> String {
+    value.bytes().map(|b| match b {
+        b'A'..=b'Z' | b'a'..=b'z' | b'0'..=b'9' | b'-' | b'_' | b'.' | b'~' => (b as char).to_string(),
+        _ => format!("%{b:02X}"),
+    }).collect()
+}
+
 fn find_game(guid: &str) -> Result<Game, String> {
     scan::scan_games(&manifests_dir())
         .into_iter()
@@ -118,18 +138,25 @@ fn free_bytes_on(root: &Path) -> u64 {
         .unwrap_or(0)
 }
 
+fn is_epic(p: &ProcInfo) -> bool {
+    EPIC_PROCESSES.iter().any(|n| n.eq_ignore_ascii_case(&p.name))
+        || p.path.as_deref().is_some_and(|x| EPIC_DIRS.iter().any(|d| is_inside(x, Path::new(d))))
+}
+
+fn running_epic() -> Vec<ProcInfo> {
+    checks::running_processes().into_iter().filter(is_epic).collect()
+}
+
 fn check_not_running_now(game: &Game) -> Result<(), String> {
-    let procs: Vec<ProcInfo> = checks::running_processes();
-    checks::check_not_running(&procs, &LAUNCHER_PROCESSES, &game.exe, &game.install_dir)
-        .map_err(|e| e.to_string())
+    let procs = checks::running_processes();
+    if let Some(p) = procs.iter().find(|p| is_epic(p)) {
+        return Err(CheckError::LauncherRunning(p.name.clone()).to_string());
+    }
+    checks::check_not_running(&procs, &game.exe, &game.install_dir).map_err(|e| e.to_string())
 }
 
 fn running_launcher() -> Vec<String> {
-    let mut names: Vec<String> = checks::running_processes()
-        .into_iter()
-        .map(|p| p.name)
-        .filter(|n| LAUNCHER_PROCESSES.iter().any(|l| l.eq_ignore_ascii_case(n)))
-        .collect();
+    let mut names: Vec<String> = running_epic().into_iter().map(|p| p.name).collect();
     names.sort();
     names.dedup();
     names
@@ -145,16 +172,16 @@ pub async fn epic_running() -> Result<Vec<String>, String> {
 #[tauri::command]
 pub async fn close_epic() -> Result<(), String> {
     tauri::async_runtime::spawn_blocking(|| {
-        for name in LAUNCHER_PROCESSES {
-            Command::new("taskkill")
-                .args(["/IM", name])
-                .creation_flags(CREATE_NO_WINDOW)
-                .output()
-                .map_err(|e| e.to_string())?;
-        }
         for _ in 0..50 {
-            if running_launcher().is_empty() {
+            let procs = running_epic();
+            if procs.is_empty() {
                 return Ok(());
+            }
+            for p in procs {
+                let _ = Command::new("taskkill")
+                    .args(["/F", "/T", "/PID", &p.pid.to_string()])
+                    .creation_flags(CREATE_NO_WINDOW)
+                    .output();
             }
             std::thread::sleep(Duration::from_millis(200));
         }
@@ -223,12 +250,46 @@ pub async fn plan_move(guid: String, letter: String, folder_name: String) -> Res
 }
 
 #[tauri::command]
+pub async fn cancel_move() -> Result<(), String> {
+    MOVE_CANCELLED.store(true, Ordering::SeqCst);
+    Ok(())
+}
+
+#[tauri::command]
+pub async fn open_progress(
+    app: AppHandle,
+    guid: String,
+    letter: String,
+    folder_name: String,
+) -> Result<(), String> {
+    let url = format!(
+        "progress.html?guid={}&letter={}&folder={}",
+        encode_query(&guid),
+        encode_query(&letter),
+        encode_query(&folder_name)
+    );
+    if let Some(window) = app.get_webview_window("progress") {
+        window.show().map_err(|e| e.to_string())?;
+        window.set_focus().map_err(|e| e.to_string())?;
+        return Ok(());
+    }
+    WebviewWindowBuilder::new(&app, "progress", WebviewUrl::App(url.into()))
+        .title("epic-transfer")
+        .inner_size(700.0, 420.0)
+        .resizable(false)
+        .build()
+        .map(|_| ())
+        .map_err(|e| e.to_string())
+}
+
+#[tauri::command]
 pub async fn start_move(
     app: AppHandle,
     guid: String,
     letter: String,
     folder_name: String,
 ) -> Result<ResultView, String> {
+    MOVE_CANCELLED.store(false, Ordering::SeqCst);
     tauri::async_runtime::spawn_blocking(move || {
         let game = find_game(&guid)?;
         check_not_running_now(&game)?;
@@ -236,9 +297,13 @@ pub async fn start_move(
         let plan = build_plan(&game, &letter, &folder_name, &backup_dir)?;
         let free = free_bytes_on(&plan.target_root);
         mover::preflight(&plan, free).map_err(|e| e.to_string())?;
-        let outcome = mover::execute(&plan, &mut |copied| {
-            let _ = app.emit("move-progress", copied);
-        })
+        let outcome = mover::execute(
+            &plan,
+            &mut |copied| {
+                let _ = app.emit("move-progress", copied);
+            },
+            &|| MOVE_CANCELLED.load(Ordering::SeqCst),
+        )
         .map_err(|e| e.to_string())?;
         let _ = manifest_update::prune_backups(&manifest_update::backup_root(), KEEP_BACKUPS);
         Ok(ResultView {
@@ -259,6 +324,24 @@ mod tests {
         assert_eq!(status_str(&GameStatus::Ok), "ok");
         assert_eq!(status_str(&GameStatus::Incomplete), "incomplete");
         assert_eq!(status_str(&GameStatus::MissingFolder), "missingFolder");
+    }
+
+    #[test]
+    fn epic_matches_by_name_or_launcher_dir_only() {
+        let by_name = ProcInfo { pid: 1, name: "epicwebhelper.EXE".into(), path: None };
+        let by_dir = ProcInfo {
+            pid: 2,
+            name: "helper.exe".into(),
+            path: Some(PathBuf::from(r"C:\Program Files (x86)\Epic Games\Launcher\Engine\h.exe")),
+        };
+        let game = ProcInfo {
+            pid: 3,
+            name: "game.exe".into(),
+            path: Some(PathBuf::from(r"C:\Program Files (x86)\Epic Games\Fortnite\g.exe")),
+        };
+        assert!(is_epic(&by_name));
+        assert!(is_epic(&by_dir));
+        assert!(!is_epic(&game));
     }
 
     #[test]

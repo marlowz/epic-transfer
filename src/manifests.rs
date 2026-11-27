@@ -40,7 +40,12 @@ pub fn normalize_path(raw: &str) -> PathBuf {
 }
 
 pub fn is_inside(path: &Path, folder: &Path) -> bool {
-    path.starts_with(folder)
+    let mut parts = path.components();
+    folder.components().all(|f| {
+        parts.next().is_some_and(|p| {
+            p.as_os_str().to_string_lossy().eq_ignore_ascii_case(&f.as_os_str().to_string_lossy())
+        })
+    })
 }
 
 pub fn rewrite_prefix(path: &str, old: &Path, new: &Path) -> Option<String> {

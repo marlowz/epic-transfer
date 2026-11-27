@@ -7,7 +7,7 @@
   "app": {
     "withGlobalTauri": true,
     "windows": [
-      { "title": "epic-transfer", "width": 1180, "height": 860, "resizable": true }
+      { "label": "main", "title": "epic-transfer", "width": 1180, "height": 860, "resizable": true }
     ]
   },
   "bundle": { "active": true, "targets": ["nsis"] }

@@ -4,7 +4,13 @@ const { listen } = window.__TAURI__.event;
 const state = { games: [], game: null, letter: null, drives: [], result: null, moving: false };
 const $ = (id) => document.getElementById(id);
 
-const fmtGB = (bytes) => (bytes / 1e9).toFixed(1) + ' GB';
+const fmtBytes = (bytes) => {
+  const units = ['B', 'KB', 'MB', 'GB', 'TB', 'PB'];
+  let i = 0;
+  while (i < units.length - 1 && Math.abs(bytes) >= 1024 ** (i + 1)) i++;
+  const value = bytes / 1024 ** i;
+  return `${value >= 10 || i === 0 ? value.toFixed(0) : value.toFixed(1)} ${units[i]}`;
+};
 const esc = (s) => s.replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 
 function gradientFor(i) {
@@ -21,7 +27,7 @@ function renderGames() {
     return `<div class="cell"><div class="flash"></div>
       <div class="game${ok ? '' : ' disabled'}" data-guid="${esc(g.guid)}">
         <div class="art ${gradientFor(i)}">${cover}</div>
-        <span class="size">${fmtGB(g.sizeBytes)}</span>
+        <span class="size">${fmtBytes(g.sizeBytes)}</span>
         <div class="info"><strong>${esc(g.name)}</strong><span>${esc(sub)}</span></div>
         <b class="arrow">→</b>
       </div></div>`;
@@ -50,10 +56,13 @@ async function openPanel(game) {
 
 function renderDrives() {
   if (!state.game) return;
+  const required = state.game.sizeBytes * 1.05 + 2 ** 30;
   $('drives').innerHTML = state.drives.map((d) => {
     const current = state.game.installDir.toUpperCase().startsWith(d.letter + ':');
-    return `<button class="drive-btn${d.letter === state.letter ? ' sel' : ''}" data-letter="${d.letter}" ${current ? 'disabled' : ''}>
-      <span>${d.letter}:</span><span>${t('freeOf', fmtGB(d.freeBytes), fmtGB(d.totalBytes))}${current ? ' · ' + t('alreadyHere') : ''}</span>
+    const full = d.freeBytes < required;
+    const cls = `${d.letter === state.letter ? ' sel' : ''}${full ? ' full' : ''}`;
+    return `<button class="drive-btn${cls}" data-letter="${d.letter}" ${current ? 'disabled' : ''}>
+      <span>${d.letter}:</span><span>${t('freeOf', fmtBytes(d.freeBytes), fmtBytes(d.totalBytes))}${current ? ' · ' + t('alreadyHere') : ''}</span>
     </button>`;
   }).join('');
   document.querySelectorAll('.drive-btn:not([disabled])').forEach((b) => {
@@ -72,9 +81,13 @@ async function refreshPlan() {
   const folder = $('folder').value.trim();
   try {
     const p = await invoke('plan_move', { guid: state.game.guid, letter: state.letter, folderName: folder });
-    const err = p.error ? `<div class="err">${esc(p.error)}</div>` : '';
+    const drive = state.drives.find((d) => d.letter === state.letter);
+    const short = p.freeBytes < p.requiredBytes;
+    const err = short
+      ? `<div class="err">${t('notEnoughSpace', fmtBytes(drive.totalBytes - drive.freeBytes), fmtBytes(p.requiredBytes))}</div>`
+      : p.error ? `<div class="err">${esc(p.error)}</div>` : '';
     $('plan').innerHTML = `${t('from')} ${esc(p.sourceDir)}<br>${t('to')} ${esc(p.targetDir)}<br>`
-      + `${t('needed')} ${fmtGB(p.requiredBytes)}, ${t('freeShort')} ${fmtGB(p.freeBytes)}${err}`;
+      + `${t('needed')} ${fmtBytes(p.requiredBytes)}, ${t('freeShort')} ${fmtBytes(p.freeBytes)}${err}`;
     $('go').disabled = !!p.error;
   } catch (e) {
     $('plan').innerHTML = `<div class="err">${esc(String(e))}</div>`;
@@ -85,48 +98,21 @@ async function refreshPlan() {
 $('folder').addEventListener('change', refreshPlan);
 $('cancel').addEventListener('click', () => { $('panel').hidden = true; });
 
-const BUSY_PHRASES = ['phrase0', 'phrase1', 'phrase2'];
-let busyTimer = null;
-
-function startBusy() {
-  let i = 0;
-  $('busy-text').textContent = t(BUSY_PHRASES[0]);
-  $('busy').hidden = false;
-  busyTimer = setInterval(() => {
-    i = (i + 1) % BUSY_PHRASES.length;
-    $('busy-text').textContent = t(BUSY_PHRASES[i]);
-  }, 2800);
-}
-
-function stopBusy() {
-  clearInterval(busyTimer);
-  $('busy').hidden = true;
-}
 
 async function runMove() {
   $('go').disabled = true;
-  $('progress').hidden = false;
-  $('bar').style.width = '0%';
-  $('progress-text').textContent = '';
-  $('result').hidden = true;
-  startBusy();
   try {
-    const r = await invoke('start_move', {
+    await invoke('open_progress', {
       guid: state.game.guid,
       letter: state.letter,
       folderName: $('folder').value.trim(),
     });
-    state.result = { ok: true, r };
-    $('progress-text').textContent = t('done');
-    $('bar').style.width = '100%';
+    $('panel').hidden = true;
   } catch (e) {
     state.result = { ok: false, error: String(e) };
-    $('progress').hidden = true;
-  } finally {
-    stopBusy();
+    renderResult();
+    $('go').disabled = false;
   }
-  renderResult();
-  $('cancel').textContent = t('close');
 }
 
 $('go').addEventListener('click', async () => {
@@ -189,7 +175,8 @@ listen('move-progress', (evt) => {
   const total = state.game ? state.game.sizeBytes : 0;
   const pct = total ? Math.min(100, (evt.payload / total) * 100) : 0;
   $('bar').style.width = pct.toFixed(1) + '%';
-  $('progress-text').textContent = t('progressOf', fmtGB(evt.payload), fmtGB(total));
+  $('progress-text').textContent = t('progressOf', fmtBytes(evt.payload), fmtBytes(total));
+  if (total && evt.payload >= total) $('progress-text').textContent += ` · 100.0%`;
 });
 
 function renderLanguageMenu() {

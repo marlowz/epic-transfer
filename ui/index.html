@@ -7,8 +7,9 @@
 <style>
 :root{--orange:#ff7a1a;--orange-2:#ffa35c;--muted:#8d9099}
 html,body{min-height:100%;margin:0}
-body{background:#0c0d10 radial-gradient(circle at 70% -10%,#2a1a12 0,#121316 45%,#0c0d10 100%) fixed;color:#f2f1ee;-webkit-user-select:none;user-select:none}
-.screen{max-width:1180px;margin:0 auto;padding:16px 8px 28px;font-family:Inter,ui-sans-serif,system-ui,sans-serif}
+body{background:#0c0d10 radial-gradient(circle at 70% -10%,#2a1a12 0,#121316 45%,#0c0d10 100%) fixed;color:#f2f1ee;font-family:Inter,ui-sans-serif,system-ui,sans-serif;-webkit-user-select:none;user-select:none}
+button,input{font:inherit;color:inherit}
+.screen{max-width:1180px;margin:0 auto;padding:36px 44px 110px;font-family:Inter,ui-sans-serif,system-ui,sans-serif}
 .topbar{display:flex;align-items:center;justify-content:space-between;margin-bottom:26px}
 .brand{display:flex;align-items:center;gap:12px;font-weight:800;letter-spacing:-.04em;font-size:21px}
 .mark{width:30px;height:30px;border-radius:9px;background:var(--orange);color:#140e0a;display:grid;place-items:center;font-weight:900}
@@ -48,7 +49,9 @@ body{background:#0c0d10 radial-gradient(circle at 70% -10%,#2a1a12 0,#121316 45%
 .arrow{position:absolute;right:14px;bottom:14px;z-index:2;color:var(--orange);font-size:18px;opacity:0;transition:.3s}
 .game:hover .arrow{opacity:1}
 
-.foot{display:flex;align-items:center;gap:14px;margin-top:26px;color:var(--orange);font-size:12px}
+.foot{position:fixed;left:44px;bottom:20px;z-index:5;display:flex;align-items:center;gap:14px;color:var(--orange);font-size:12px}
+.foot .lic{font-family:"Courier New",Courier,monospace;font-size:10px;color:var(--muted)}
+.foot .lic:hover{color:var(--orange)}
 .foot a{display:flex;align-items:center;gap:7px;color:var(--orange);text-decoration:none}
 .foot a:hover{color:var(--orange-2)}
 .foot svg{width:15px;height:15px;fill:currentColor}
@@ -61,6 +64,7 @@ body{background:#0c0d10 radial-gradient(circle at 70% -10%,#2a1a12 0,#121316 45%
 .panel-card h3{margin:0 0 14px;font-size:20px;letter-spacing:-.04em}
 .drive-btn{display:flex;justify-content:space-between;width:100%;margin:6px 0;padding:11px 14px;border-radius:10px;border:1px solid #ffffff18;background:#ffffff08;color:inherit;cursor:pointer}
 .drive-btn.sel{border-color:var(--orange)}
+.drive-btn.full{border-color:#ff4d4d;box-shadow:0 0 0 1px #ff4d4d}
 .drive-btn:disabled{opacity:.4;cursor:default}
 .folder{display:block;margin:14px 0;color:var(--muted);font-size:12px}
 .folder input{display:block;width:100%;margin-top:6px;padding:9px 11px;border-radius:8px;border:1px solid #ffffff18;background:#0c0d10;color:inherit}
@@ -93,8 +97,8 @@ body{background:#0c0d10 radial-gradient(circle at 70% -10%,#2a1a12 0,#121316 45%
 .loader[hidden]{display:none}
 .spinner{width:44px;height:44px;border-radius:50%;border:3px solid #ffffff1a;border-top-color:var(--orange);animation:spin .8s linear infinite}
 @keyframes spin{to{transform:rotate(360deg)}}
-.busy{position:fixed;left:50%;bottom:22px;transform:translateX(-50%);z-index:40;display:flex;align-items:center;gap:12px;padding:12px 18px;border-radius:14px;background:#15161a;border:1px solid #ffffff18;box-shadow:0 14px 40px #000a;font-size:13px;white-space:nowrap}
-.busy[hidden]{display:none}
+.busy{position:fixed;left:50%;bottom:22px;transform:translate(-50%,24px);opacity:0;pointer-events:none;transition:opacity .35s ease,transform .45s cubic-bezier(.2,.7,.2,1);z-index:40;display:flex;align-items:center;gap:12px;padding:12px 18px;border-radius:14px;background:#15161a;border:1px solid #ffffff18;box-shadow:0 14px 40px #000a;font-size:13px;white-space:nowrap}
+.busy.show{opacity:1;transform:translate(-50%,0);pointer-events:auto}
 .busy .spinner{width:20px;height:20px;border-width:2px}
 .sheet-wrap{position:fixed;inset:0;background:#0006;display:flex;align-items:flex-end;justify-content:center;z-index:50}
 .sheet-wrap[hidden]{display:none}
@@ -146,10 +150,9 @@ body{background:#0c0d10 radial-gradient(circle at 70% -10%,#2a1a12 0,#121316 45%
   </div>
   <div class="foot">
     <a href="https://github.com/marlowz/epic-transfer" data-external title="GitHub"><svg viewBox="0 0 24 24"><path d="M12 .297c-6.63 0-12 5.373-12 12 0 5.303 3.438 9.8 8.205 11.385.6.113.82-.258.82-.577 0-.285-.01-1.04-.015-2.04-3.338.724-4.042-1.61-4.042-1.61C4.422 18.07 3.633 17.7 3.633 17.7c-1.087-.744.084-.729.084-.729 1.205.084 1.838 1.236 1.838 1.236 1.07 1.835 2.809 1.305 3.495.998.108-.776.417-1.305.76-1.605-2.665-.3-5.466-1.332-5.466-5.93 0-1.31.465-2.38 1.235-3.22-.135-.303-.54-1.523.105-3.176 0 0 1.005-.322 3.3 1.23.96-.267 1.98-.399 3-.405 1.02.006 2.04.138 3 .405 2.28-1.552 3.285-1.23 3.285-1.23.645 1.653.24 2.873.12 3.176.765.84 1.23 1.91 1.23 3.22 0 4.61-2.805 5.625-5.475 5.92.42.36.81 1.096.81 2.22 0 1.606-.015 2.896-.015 3.286 0 .315.21.69.825.57C20.565 22.092 24 17.592 24 12.297c0-6.627-5.373-12-12-12"/></svg></a>
-    <a href="https://github.com/marlowz/epic-transfer?tab=GPL-3.0-1-ov-file" data-external>GPL-3.0 license</a>
+    <a class="lic" href="https://github.com/marlowz/epic-transfer?tab=GPL-3.0-1-ov-file" data-external>GPL-3.0 license</a>
   </div>
 </div>
-<div class="busy" id="busy" hidden><i class="spinner"></i><span id="busy-text"></span></div>
 <div class="sheet-wrap" id="epic" hidden>
   <div class="sheet" role="dialog" aria-modal="true">
     <svg class="warn" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M10.29 3.86 1.82 18a2 2 0 0 0 1.71 3h16.94a2 2 0 0 0 1.71-3L13.71 3.86a2 2 0 0 0-3.42 0z"/><line x1="12" y1="9" x2="12" y2="13"/><line x1="12" y1="17" x2="12.01" y2="17"/></svg>
