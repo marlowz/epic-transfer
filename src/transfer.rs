@@ -1,0 +1,207 @@
+use sha2::{Digest, Sha256};
+use std::fs::{self, File};
+use std::io::{Read, Write};
+use std::path::{Path, PathBuf};
+use thiserror::Error;
+
+const BUF: usize = 1 << 20;
+const LONG_PATH: usize = 240;
+
+#[derive(Debug, Error)]
+pub enum TransferError {
+    #[error("ошибка ввода-вывода: {0}")]
+    Io(#[from] std::io::Error),
+    #[error("размер файла не совпал: {}", .0.display())]
+    SizeMismatch(PathBuf),
+    #[error("хэш файла не совпал: {}", .0.display())]
+    HashMismatch(PathBuf),
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct FileRecord {
+    pub rel: PathBuf,
+    pub size: u64,
+    pub sha256: [u8; 32],
+}
+
+pub fn staging_dir(target_root: &Path, folder_name: &str) -> PathBuf {
+    target_root
+        .join("epic games")
+        .join(".epic-transfer-tmp")
+        .join(folder_name)
+}
+
+pub fn io_path(p: &Path) -> PathBuf {
+    let s = p.as_os_str().to_string_lossy();
+    if s.len() > LONG_PATH && !s.starts_with(r"\\?\") {
+        PathBuf::from(format!(r"\\?\{s}"))
+    } else {
+        p.to_path_buf()
+    }
+}
+
+pub fn copy_tree(
+    src: &Path,
+    dst: &Path,
+    progress: &mut dyn FnMut(u64),
+) -> Result<Vec<FileRecord>, TransferError> {
+    let mut records = Vec::new();
+    let mut copied = 0u64;
+    copy_dir(src, dst, Path::new(""), &mut records, &mut copied, progress)?;
+    Ok(records)
+}
+
+fn copy_dir(
+    src: &Path,
+    dst: &Path,
+    rel: &Path,
+    records: &mut Vec<FileRecord>,
+    copied: &mut u64,
+    progress: &mut dyn FnMut(u64),
+) -> Result<(), TransferError> {
+    fs::create_dir_all(io_path(&dst.join(rel)))?;
+    for entry in fs::read_dir(io_path(&src.join(rel)))? {
+        let entry = entry?;
+        let child_rel = rel.join(entry.file_name());
+        let ty = entry.file_type()?;
+        if ty.is_dir() {
+            copy_dir(src, dst, &child_rel, records, copied, progress)?;
+        } else if ty.is_file() {
+            let (size, sha256) = copy_file(
+                &io_path(&src.join(&child_rel)),
+                &io_path(&dst.join(&child_rel)),
+                copied,
+                progress,
+            )?;
+            records.push(FileRecord { rel: child_rel, size, sha256 });
+        }
+    }
+    Ok(())
+}
+
+fn copy_file(
+    from: &Path,
+    to: &Path,
+    copied: &mut u64,
+    progress: &mut dyn FnMut(u64),
+) -> Result<(u64, [u8; 32]), TransferError> {
+    let mut reader = File::open(from)?;
+    let mut writer = File::create(to)?;
+    let mut hasher = Sha256::new();
+    let mut buf = vec![0u8; BUF];
+    let mut size = 0u64;
+    loop {
+        let n = reader.read(&mut buf)?;
+        if n == 0 {
+            break;
+        }
+        writer.write_all(&buf[..n])?;
+        hasher.update(&buf[..n]);
+        size += n as u64;
+        *copied += n as u64;
+        progress(*copied);
+    }
+    writer.sync_all()?;
+    Ok((size, hasher.finalize().into()))
+}
+
+pub fn verify_tree(dst: &Path, records: &[FileRecord]) -> Result<(), TransferError> {
+    for rec in records {
+        let path = io_path(&dst.join(&rec.rel));
+        let (size, sha) = hash_file(&path)?;
+        if size != rec.size {
+            return Err(TransferError::SizeMismatch(rec.rel.clone()));
+        }
+        if sha != rec.sha256 {
+            return Err(TransferError::HashMismatch(rec.rel.clone()));
+        }
+    }
+    Ok(())
+}
+
+fn hash_file(path: &Path) -> Result<(u64, [u8; 32]), TransferError> {
+    let mut f = File::open(path)?;
+    let mut hasher = Sha256::new();
+    let mut buf = vec![0u8; BUF];
+    let mut size = 0u64;
+    loop {
+        let n = f.read(&mut buf)?;
+        if n == 0 {
+            break;
+        }
+        hasher.update(&buf[..n]);
+        size += n as u64;
+    }
+    Ok((size, hasher.finalize().into()))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn make_source(root: &Path) -> PathBuf {
+        let src = root.join("Game");
+        fs::create_dir_all(src.join("sub/deep")).unwrap();
+        fs::write(src.join("a.bin"), vec![7u8; 3 * 1024 * 1024 + 11]).unwrap();
+        fs::write(src.join("sub/b.txt"), b"hello").unwrap();
+        fs::write(src.join("sub/deep/c.dat"), b"").unwrap();
+        src
+    }
+
+    #[test]
+    fn copy_then_verify_succeeds_and_records_all_files() {
+        let root = tempfile::tempdir().unwrap();
+        let src = make_source(root.path());
+        let dst = root.path().join("staged");
+        let mut last = 0u64;
+        let records = copy_tree(&src, &dst, &mut |n| last = n).unwrap();
+        assert_eq!(records.len(), 3);
+        assert_eq!(last, 3 * 1024 * 1024 + 11 + 5);
+        verify_tree(&dst, &records).unwrap();
+        assert_eq!(fs::read(dst.join("sub/b.txt")).unwrap(), b"hello");
+    }
+
+    #[test]
+    fn verify_detects_corrupted_copy() {
+        let root = tempfile::tempdir().unwrap();
+        let src = make_source(root.path());
+        let dst = root.path().join("staged");
+        let records = copy_tree(&src, &dst, &mut |_| {}).unwrap();
+        fs::write(dst.join("sub/b.txt"), b"HELLO").unwrap();
+        let err = verify_tree(&dst, &records).unwrap_err();
+        assert!(matches!(err, TransferError::HashMismatch(_)));
+    }
+
+    #[test]
+    fn verify_detects_truncated_copy() {
+        let root = tempfile::tempdir().unwrap();
+        let src = make_source(root.path());
+        let dst = root.path().join("staged");
+        let records = copy_tree(&src, &dst, &mut |_| {}).unwrap();
+        fs::write(dst.join("a.bin"), b"short").unwrap();
+        let err = verify_tree(&dst, &records).unwrap_err();
+        assert!(matches!(err, TransferError::SizeMismatch(_)));
+    }
+
+    #[test]
+    fn copy_from_missing_source_is_io_error_and_source_untouched() {
+        let root = tempfile::tempdir().unwrap();
+        let dst = root.path().join("staged");
+        let err = copy_tree(&root.path().join("nope"), &dst, &mut |_| {}).unwrap_err();
+        assert!(matches!(err, TransferError::Io(_)));
+    }
+
+    #[test]
+    fn staging_dir_is_under_target_root_hidden_folder() {
+        let p = staging_dir(Path::new(r"E:\"), "Brotato");
+        assert_eq!(p, PathBuf::from(r"E:\epic games\.epic-transfer-tmp\Brotato"));
+    }
+
+    #[test]
+    fn io_path_adds_prefix_only_for_long_paths() {
+        let short = PathBuf::from(r"D:\a");
+        assert_eq!(io_path(&short), short);
+        let long = PathBuf::from(format!(r"D:\{}", "x".repeat(300)));
+        assert!(io_path(&long).to_string_lossy().starts_with(r"\\?\D:\"));
+    }
+}
