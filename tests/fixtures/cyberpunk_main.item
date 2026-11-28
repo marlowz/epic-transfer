@@ -1,0 +1,16 @@
+{
+  "FormatVersion": 0,
+  "AppName": "Ginger",
+  "MainGameAppName": "Ginger",
+  "DisplayName": "Cyberpunk 2077",
+  "InstallLocation": "D:\\epic games/Cyberpunk2077",
+  "ManifestLocation": "D:\\epic games/Cyberpunk2077/.egstore",
+  "StagingLocation": "D:\\epic games/Cyberpunk2077/.egstore/bps",
+  "MandatoryAppFolderName": "Cyberpunk2077",
+  "InstallSize": 71763387128,
+  "bIsIncompleteInstall": false,
+  "LaunchExecutable": "redprelauncher.exe",
+  "InstallationGuid": "D58D5F8445B8F350D7FAD399497C0FD8",
+  "CatalogItemId": "5beededaad9743df90e8f07d92df153f",
+  "CatalogNamespace": "77f2b98e2cef40c8a7437518bf420e47"
+}
