@@ -10,5 +10,5 @@
       { "title": "epic-transfer", "width": 1180, "height": 860, "resizable": true }
     ]
   },
-  "bundle": { "active": true, "targets": ["nsis"] }
+  "bundle": { "active": true, "targets": ["nsis"], "icon": ["icons/icon.ico"] }
 }
